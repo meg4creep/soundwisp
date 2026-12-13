@@ -1,0 +1,108 @@
+// SPDX-License-Identifier: GPL-3.0-only
+#import <UIKit/UIKit.h>
+#import "OblakoLibrary.h"
+#import "OblakoNetwork.h"
+#import "OblakoPlayer.h"
+#import "OblakoPlaylists.h"
+#import "OblakoPreferences.h"
+#include "yozora_core.h"
+
+@interface OblakoAppDelegate : UIResponder <UIApplicationDelegate, OblakoLibraryDelegate, UITabBarControllerDelegate>
+@property (nonatomic, retain) UIWindow *window;
+@end
+
+@implementation OblakoAppDelegate {
+    OblakoPlayer *_player;
+    UITabBarController *_tabs;
+}
+@synthesize window = _window;
+
+- (BOOL)application:(UIApplication *)application didFinishLaunchingWithOptions:(NSDictionary *)options
+{
+    (void)options;
+    [[NSUserDefaults standardUserDefaults] registerDefaults:
+        [NSDictionary dictionaryWithObject:[NSNumber numberWithBool:YES] forKey:@"soundwisp.networkLogging"]];
+    OblakoNetworkLog(@"Приложение · запуск");
+    [application setStatusBarStyle:OblakoLightTheme() ? UIStatusBarStyleDefault : UIStatusBarStyleBlackOpaque];
+    _player = [[OblakoPlayer alloc] init];
+    _tabs = [OblakoTabs(self, _player) retain];
+    _tabs.delegate = self;
+    _window = [[UIWindow alloc] initWithFrame:[[UIScreen mainScreen] bounds]];
+    _window.backgroundColor = OblakoBackgroundColor();
+    _window.rootViewController = _tabs;
+    [_window makeKeyAndVisible];
+    [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(appearanceChanged:)
+        name:OblakoAppearanceChanged object:nil];
+    return YES;
+}
+
+- (void)appearanceChanged:(NSNotification *)note
+{
+    (void)note;
+    _window.backgroundColor = OblakoBackgroundColor();
+    [[UIApplication sharedApplication] setStatusBarStyle:OblakoLightTheme() ? UIStatusBarStyleDefault : UIStatusBarStyleBlackOpaque];
+    OblakoStyleTabs(_tabs);
+}
+
+- (void)tabBarController:(UITabBarController *)tabs didSelectViewController:(UIViewController *)controller
+{
+    (void)controller;
+    OblakoNetworkLog([NSString stringWithFormat:@"Интерфейс · выбрана вкладка %lu", (unsigned long)tabs.selectedIndex + 1]);
+}
+
+- (void)applicationDidEnterBackground:(UIApplication *)application
+{
+    (void)application;
+    [_player publishNowPlaying];
+    OblakoNetworkLog(@"Приложение · переход в фон");
+}
+
+- (void)remoteControlReceivedWithEvent:(UIEvent *)event
+{
+    [_player handlePlaybackRemoteEvent:event];
+}
+
+- (void)applicationWillEnterForeground:(UIApplication *)application
+{
+    (void)application;
+    OblakoNetworkLog(@"Приложение · возврат из фона");
+}
+
+- (BOOL)openOblakoPlaylist:(NSArray *)tracks atIndex:(NSUInteger)index
+{
+    if (![_player playTracks:tracks atIndex:index])
+        return NO;
+    UINavigationController *playerNavigation = [_player navigationController];
+    [playerNavigation popToRootViewControllerAnimated:NO];
+    _tabs.selectedViewController = playerNavigation;
+    return YES;
+}
+
+- (void)applicationDidReceiveMemoryWarning:(UIApplication *)application
+{
+    (void)application;
+    OblakoLogMemory(@"предупреждение iOS");
+    yozora_release_memory_async();
+}
+
+- (void)dealloc
+{
+    [[NSNotificationCenter defaultCenter] removeObserver:self];
+    [_window release];
+    [_tabs release];
+    [_player release];
+    [super dealloc];
+}
+@end
+
+int main(int argc, char **argv)
+{
+    @autoreleasepool {
+        if (OblakoLowMemoryDevice() && [[NSProcessInfo processInfo] physicalMemory] >= 400ULL * 1024 * 1024)
+            setenv("YOZORA_DEVICE_MEMORY_MB", "384", 0);
+        // Keep the pinned engine initialization before UIKit claims executable memory.
+        yozora_set_jit_requested(1);
+        yozora_initialize_javascript();
+        return UIApplicationMain(argc, argv, nil, NSStringFromClass([OblakoAppDelegate class]));
+    }
+}

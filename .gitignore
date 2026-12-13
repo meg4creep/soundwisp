@@ -1,0 +1,17 @@
+.env
+.env.*
+!.env.example
+.venv/
+__pycache__/
+*.pyc
+.DS_Store
+xcuserdata/
+*.xcuserstate
+*.ipa
+*.log
+*.key
+*.p12
+*.mobileprovision
+/AGENTS.md
+/CONTINUATION.md
+/SoundCloudLegacy/build/

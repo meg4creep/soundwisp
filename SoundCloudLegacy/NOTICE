@@ -1,0 +1,6 @@
+soundwisp incorporates Yozora, https://github.com/sqmrak/yozora
+Yozora revision: 825c5c38d7e7fb757572d46473cc55f898388f32
+The combined application is distributed under GPL-3.0-only.
+Bundled components retain their own copyright and license notices.
+The soundwisp source tree and its build script identify the exact upstream
+revision and contain the modifications used for this application.

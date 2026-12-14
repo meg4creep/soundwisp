@@ -16,4 +16,5 @@ typedef void (*OblakoSearchLink)(void *context, const char *address, const char 
 // Returns the number of inspected cells, 0 for an empty result, or -1 for an unexpected page.
 int OblakoReadSearchMarkup(const char *html, size_t length, OblakoSearchCategory category,
                            OblakoSearchLink link, void *context);
+int OblakoReadCollectionMarkup(const char *html, size_t length, OblakoSearchLink link, void *context);
 #endif

@@ -31,6 +31,11 @@ UIImage *OblakoFlatColorImage(UIColor *color)
     return image;
 }
 
+@interface OblakoNavigationTitle : UILabel
+@end
+@implementation OblakoNavigationTitle
+@end
+
 void OblakoStyleNavigation(UINavigationController *navigation)
 {
     UINavigationBar *bar = navigation.navigationBar;
@@ -41,8 +46,33 @@ void OblakoStyleNavigation(UINavigationController *navigation)
     UIImage *background = light ? OblakoFlatColorImage(OblakoSurfaceColor()) : nil;
     [bar setBackgroundImage:background forBarMetrics:UIBarMetricsDefault];
     [bar setBackgroundImage:background forBarMetrics:UIBarMetricsLandscapePhone];
-    bar.titleTextAttributes = light ? @{UITextAttributeTextColor: OblakoTextColor(),
-        UITextAttributeTextShadowColor: [UIColor clearColor]} : nil;
+    UIColor *text = OblakoTextColor();
+    bar.titleTextAttributes = @{UITextAttributeTextColor: text,
+        UITextAttributeTextShadowColor: light ? [UIColor clearColor] : [UIColor blackColor]};
+    // Older UIKit keeps the title view of an item already on the stack.
+    for (UINavigationItem *item in bar.items) {
+        if (![item.title length] || (item.titleView && ![item.titleView isKindOfClass:[OblakoNavigationTitle class]]))
+            continue;
+        UILabel *title = (UILabel *)item.titleView;
+        if (!title) {
+            title = [[[OblakoNavigationTitle alloc] initWithFrame:CGRectZero] autorelease];
+            title.backgroundColor = [UIColor clearColor];
+            title.font = [UIFont boldSystemFontOfSize:20];
+            title.textAlignment = UITextAlignmentCenter;
+            title.lineBreakMode = UILineBreakModeTailTruncation;
+        }
+        title.text = item.title;
+        title.textColor = text;
+        title.shadowColor = light ? nil : [UIColor blackColor];
+        title.shadowOffset = CGSizeMake(0, -1);
+        [title sizeToFit];
+        CGRect frame = title.frame;
+        CGFloat width = CGRectGetWidth(bar.bounds);
+        frame.size.width = MIN(frame.size.width, width > 100 ? width - 100 : 200);
+        title.frame = frame;
+        if (!item.titleView)
+            item.titleView = title;
+    }
 }
 
 void OblakoStyleTable(UITableView *table)

@@ -159,6 +159,161 @@ static NSString *CategoryTitle(OblakoSearchCategory category)
     return [@[@"Все", @"Треки", @"Профили", @"Плейлисты"] objectAtIndex:category];
 }
 
+@interface SCCollectionController : UITableViewController
+- (id)initWithEntry:(NSDictionary *)entry category:(OblakoSearchCategory)category
+    delegate:(id<OblakoLibraryDelegate>)delegate;
+@end
+
+@implementation SCCollectionController {
+    NSURL *_url;
+    OblakoSearchCategory _category;
+    id<OblakoLibraryDelegate> _browserDelegate;
+    NSMutableArray *_tracks;
+    NSOperation *_request;
+    NSString *_error;
+    NSUInteger _offset;
+    BOOL _hasMore;
+}
+
+- (id)initWithEntry:(NSDictionary *)entry category:(OblakoSearchCategory)category
+    delegate:(id<OblakoLibraryDelegate>)delegate
+{
+    self = [super initWithStyle:UITableViewStylePlain];
+    if (self) {
+        self.title = [entry objectForKey:@"title"];
+        _url = [[NSURL alloc] initWithString:[entry objectForKey:@"url"]];
+        _category = category;
+        _browserDelegate = delegate;
+    }
+    return self;
+}
+
+- (void)viewWillAppear:(BOOL)animated
+{
+    [super viewWillAppear:animated];
+    OblakoStyleTable(self.tableView);
+    if (!_tracks && !_request && !_error)
+        [self loadTracks];
+    else
+        [self.tableView reloadData];
+}
+
+- (void)reloadTracks
+{
+    if (![self isViewLoaded])
+        return;
+    UITableView *table = self.tableView;
+    CGPoint offset = table.contentOffset;
+    [table reloadData];
+    [table layoutIfNeeded];
+    CGFloat top = -table.contentInset.top;
+    CGFloat bottom = MAX(top, table.contentSize.height + table.contentInset.bottom - table.bounds.size.height);
+    table.contentOffset = CGPointMake(offset.x, MIN(bottom, MAX(top, offset.y)));
+}
+
+- (void)finishRequestWithError:(NSString *)error
+{
+    [_request release];
+    _request = nil;
+    [_error release];
+    _error = [error copy];
+    [self reloadTracks];
+}
+
+- (void)loadTracks
+{
+    if (!_tracks) {
+        _request = [OblakoCollectionTracks(_url, _category, ^(NSOperation *operation, NSArray *entries, NSString *error) {
+            if (operation != _request)
+                return;
+            if (!error) {
+                _tracks = [entries mutableCopy];
+                _hasMore = [_tracks count] > 0;
+            }
+            [self finishRequestWithError:error];
+        }) retain];
+    } else {
+        _request = [OblakoCollectionMore(_url, _category, _offset, _tracks,
+            ^(NSOperation *operation, NSArray *entries, NSUInteger offset, BOOL hasMore, NSString *error) {
+                if (operation != _request)
+                    return;
+                [_tracks addObjectsFromArray:entries];
+                _offset = offset;
+                _hasMore = hasMore;
+                [self finishRequestWithError:error];
+            }) retain];
+    }
+    if (!_request) {
+        _hasMore = NO;
+        [self finishRequestWithError:_tracks ? nil : @"Публичная ссылка недоступна."];
+    }
+    [self reloadTracks];
+}
+
+- (NSInteger)tableView:(UITableView *)table numberOfRowsInSection:(NSInteger)section
+{
+    return [_tracks count] + (_hasMore || ![_tracks count]);
+}
+
+- (UITableViewCell *)tableView:(UITableView *)table cellForRowAtIndexPath:(NSIndexPath *)index
+{
+    UITableViewCell *cell = [table dequeueReusableCellWithIdentifier:@"CollectionRow"];
+    if (!cell) {
+        cell = [[[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle
+            reuseIdentifier:@"CollectionRow"] autorelease];
+        cell.detailTextLabel.numberOfLines = 2;
+    }
+    OblakoStyleCell(cell);
+    cell.accessibilityTraits &= ~UIAccessibilityTraitButton;
+    if ((NSUInteger)index.row < [_tracks count]) {
+        NSDictionary *entry = [_tracks objectAtIndex:index.row];
+        cell.selectionStyle = UITableViewCellSelectionStyleGray;
+        cell.textLabel.text = [entry objectForKey:@"title"];
+        cell.detailTextLabel.text = OblakoArtistForTrack(entry);
+    } else {
+        BOOL actionable = !_request && (_hasMore || _error);
+        cell.accessoryView = nil;
+        cell.selectionStyle = actionable ? UITableViewCellSelectionStyleGray : UITableViewCellSelectionStyleNone;
+        cell.textLabel.textColor = actionable ? OblakoAccentColor() : OblakoSecondaryTextColor();
+        cell.textLabel.text = _request ? @"Загружаем треки…" :
+            (_error ? @"Повторить" : (_hasMore ? @"Ещё" : @"Нет публичных треков"));
+        cell.detailTextLabel.text = _request ? nil : _error;
+        if (actionable)
+            cell.accessibilityTraits |= UIAccessibilityTraitButton;
+    }
+    return cell;
+}
+
+- (void)tableView:(UITableView *)table didSelectRowAtIndexPath:(NSIndexPath *)index
+{
+    [table deselectRowAtIndexPath:index animated:YES];
+    if ((NSUInteger)index.row < [_tracks count])
+        [_browserDelegate openOblakoPlaylist:_tracks atIndex:(NSUInteger)index.row];
+    else if (!_request && (_error || _hasMore))
+        [self loadTracks];
+}
+
+- (void)viewWillDisappear:(BOOL)animated
+{
+    [super viewWillDisappear:animated];
+    if ([self isMovingFromParentViewController]) {
+        [_request cancel];
+        [_request release];
+        _request = nil;
+    }
+}
+
+- (void)dealloc
+{
+    [_request cancel];
+    [_request release];
+    [_url release];
+    [_tracks release];
+    [_error release];
+    [super dealloc];
+}
+@end
+
 @interface SCSearchController : UITableViewController <UISearchBarDelegate>
 @property (nonatomic, assign) id<OblakoLibraryDelegate> browserDelegate;
 @end
@@ -506,7 +661,7 @@ static NSString *CategoryTitle(OblakoSearchCategory category)
     BOOL track = [self categoryForSection:index.section] == OblakoSearchTracks;
     NSString *detail = track ? OblakoArtistForTrack(entry) : [entry objectForKey:@"subtitle"];
     cell.detailTextLabel.text = [detail length] ? detail : (track ? nil : @"SoundCloud");
-    cell.accessibilityHint = track ? nil : @"Откроется в Safari";
+    cell.accessibilityHint = track ? nil : @"Открывает список треков";
     cell.artworkKey = [entry objectForKey:@"artwork"];
     cell.cover.image = cell.artworkKey ? [_thumbnails objectForKey:cell.artworkKey] : nil;
     return cell;
@@ -578,9 +733,9 @@ static NSString *CategoryTitle(OblakoSearchCategory category)
     } else if (category == OblakoSearchTracks) {
         [self.browserDelegate openOblakoPlaylist:_results[category] atIndex:(NSUInteger)index.row];
     } else {
-        NSString *address = [entry objectForKey:@"url"];
-        if (address)
-            [[UIApplication sharedApplication] openURL:[NSURL URLWithString:address]];
+        SCCollectionController *collection = [[[SCCollectionController alloc] initWithEntry:entry
+            category:category delegate:self.browserDelegate] autorelease];
+        [self.navigationController pushViewController:collection animated:YES];
     }
 }
 

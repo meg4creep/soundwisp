@@ -15,12 +15,10 @@ static xmlChar *FirstValue(xmlXPathContextPtr xpath, xmlNodePtr cell, const char
     return value;
 }
 
-int OblakoReadSearchMarkup(const char *html, size_t length, OblakoSearchCategory category,
-                           OblakoSearchLink link, void *context)
+static int ReadMarkup(const char *html, size_t length, const char *scope, const char *emptyScope,
+                      OblakoSearchLink link, void *context)
 {
-    static const char *panels[] = { NULL, "Tracks", "People", "Playlists" };
-    if (!html || !length || length > INT_MAX || !link ||
-        category <= OblakoSearchAll || category >= OblakoSearchCategoryCount)
+    if (!html || !length || length > INT_MAX || !link)
         return -1;
 
     htmlDocPtr document = htmlReadMemory(html, (int)length, NULL, "UTF-8",
@@ -33,7 +31,7 @@ int OblakoReadSearchMarkup(const char *html, size_t length, OblakoSearchCategory
     if (xpath) {
         char expression[192];
         snprintf(expression, sizeof expression,
-            "//*[@id='search-results-tabs-panel-%s']//a[@data-testid='cell-entity-link'][@href]", panels[category]);
+            "%s//a[@data-testid='cell-entity-link'][@href]", scope);
         xmlXPathObjectPtr cells = xmlXPathEvalExpression(BAD_CAST expression, xpath);
         xmlNodeSetPtr hits = cells ? cells->nodesetval : NULL;
         if (hits && hits->nodeNr > 0) {
@@ -56,7 +54,7 @@ int OblakoReadSearchMarkup(const char *html, size_t length, OblakoSearchCategory
             }
         } else {
             snprintf(expression, sizeof expression,
-                "//*[@id='search-results-tabs-panel-%s']//*[starts-with(@class,'HeroMessage_Container__')]", panels[category]);
+                "%s//*[starts-with(@class,'HeroMessage_Container__')]", emptyScope);
             xmlXPathObjectPtr empty = xmlXPathEvalExpression(BAD_CAST expression, xpath);
             if (empty && empty->nodesetval && empty->nodesetval->nodeNr > 0)
                 inspected = 0;
@@ -69,4 +67,21 @@ int OblakoReadSearchMarkup(const char *html, size_t length, OblakoSearchCategory
     }
     xmlFreeDoc(document);
     return inspected;
+}
+
+int OblakoReadSearchMarkup(const char *html, size_t length, OblakoSearchCategory category,
+                           OblakoSearchLink link, void *context)
+{
+    static const char *panels[] = { NULL, "Tracks", "People", "Playlists" };
+    if (category <= OblakoSearchAll || category >= OblakoSearchCategoryCount)
+        return -1;
+    char scope[80];
+    snprintf(scope, sizeof scope, "//*[@id='search-results-tabs-panel-%s']", panels[category]);
+    return ReadMarkup(html, length, scope, scope, link, context);
+}
+
+int OblakoReadCollectionMarkup(const char *html, size_t length, OblakoSearchLink link, void *context)
+{
+    return ReadMarkup(html, length, "(//main//ul[starts-with(@class,'List_VerticalList__')])[1]",
+        "//main", link, context);
 }

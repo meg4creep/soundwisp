@@ -15,7 +15,7 @@ ROOT = Path(__file__).resolve().parent
 UPSTREAM = "https://github.com/sqmrak/yozora.git"
 REVISION = "825c5c38d7e7fb757572d46473cc55f898388f32"
 STAGE = ROOT / "build" / "yozora"
-VERSION = "1.0.0"
+VERSION = "1.1.0"
 PRERELEASE = ""
 VERSION_PARTS = tuple(int(part) for part in VERSION.split("."))
 VERSION_PREFIX = "v." if VERSION_PARTS[0] >= 1 or (VERSION_PARTS[:2] == (0, 5) and VERSION_PARTS >= (0, 5, 10)) else ""

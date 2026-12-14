@@ -28,6 +28,8 @@ typedef struct {
 
 static NSURL *PublicCollectionURL(NSURL *url, OblakoSearchCategory category)
 {
+    if (category != OblakoSearchProfiles && category != OblakoSearchPlaylists)
+        return nil;
     NSString *host = [[url host] lowercaseString];
     if (![[url scheme] isEqualToString:@"https"] || [url port] || [url user] || [url password] ||
         ![@[@"soundcloud.com", @"m.soundcloud.com", @"www.soundcloud.com"] containsObject:(host ?: @"")])
@@ -43,6 +45,14 @@ static NSURL *PublicCollectionURL(NSURL *url, OblakoSearchCategory category)
             return nil;
     NSString *address = [[path subarrayWithRange:NSMakeRange(1, [path count] - 1)] componentsJoinedByString:@"/"];
     return [NSURL URLWithString:[@"https://soundcloud.com/" stringByAppendingString:address]];
+}
+
+static NSString *CollectionAddress(NSURL *url, OblakoSearchCategory category)
+{
+    NSString *path = [PublicCollectionURL(url, category) path];
+    if (!path)
+        return nil;
+    return [NSString stringWithFormat:@"%@%@%@", SearchOrigin, path, category == OblakoSearchProfiles ? @"/tracks" : @""];
 }
 
 static NSString *ResultText(const char *text, NSUInteger limit)
@@ -102,24 +112,28 @@ static int CancelTransfer(void *context, curl_off_t total, curl_off_t current, c
     return [(NSOperation *)context isCancelled];
 }
 
+typedef void (^SearchCompletion)(NSOperation *, NSArray *, NSString *);
+
 @interface OblakoSearchOperation : NSOperation
-- (id)initWithQuery:(NSString *)encodedQuery category:(OblakoSearchCategory)category
-    completion:(void (^)(NSOperation *, NSArray *, NSString *))completion;
+- (id)initWithAddress:(NSString *)address category:(OblakoSearchCategory)category
+    collection:(BOOL)collection completion:(SearchCompletion)completion;
 @end
 
 @implementation OblakoSearchOperation {
     NSString *_url;
     OblakoSearchCategory _category;
-    void (^_completion)(NSOperation *, NSArray *, NSString *);
+    BOOL _collection;
+    SearchCompletion _completion;
 }
 
-- (id)initWithQuery:(NSString *)encodedQuery category:(OblakoSearchCategory)category
-    completion:(void (^)(NSOperation *, NSArray *, NSString *))completion
+- (id)initWithAddress:(NSString *)address category:(OblakoSearchCategory)category
+    collection:(BOOL)collection completion:(SearchCompletion)completion
 {
     self = [super init];
     if (self) {
         _category = category;
-        _url = [SearchAddress(encodedQuery, category) copy];
+        _url = [address copy];
+        _collection = collection;
         _completion = [completion copy];
     }
     return self;
@@ -136,7 +150,8 @@ static int CancelTransfer(void *context, curl_off_t total, curl_off_t current, c
         long status = 0, tls = 0;
         double seconds = 0, firstByte = 0;
         CURLcode code = CURLE_FAILED_INIT;
-        OblakoNetworkLog(@"Поиск · GET m.soundcloud.com · публичный HTML");
+        NSString *kind = _collection ? @"Список треков" : @"Поиск";
+        OblakoNetworkLog([NSString stringWithFormat:@"%@ · GET m.soundcloud.com · публичный HTML", kind]);
         if (handle) {
             curl_easy_setopt(handle, CURLOPT_URL, [_url UTF8String]);
             curl_easy_setopt(handle, CURLOPT_PROTOCOLS_STR, "https");
@@ -163,28 +178,30 @@ static int CancelTransfer(void *context, curl_off_t total, curl_off_t current, c
             curl_easy_cleanup(handle);
         }
         if ([self isCancelled]) {
-            OblakoNetworkLog(@"Поиск · запрос отменён");
+            OblakoNetworkLog([NSString stringWithFormat:@"%@ · запрос отменён", kind]);
             return;
         }
         OblakoNetworkLog([NSString stringWithFormat:
-            @"Поиск · m.soundcloud.com · HTTP %ld · curl %d · TLS %ld · %lu байт · первый байт %.2f с · всего %.2f с",
-            status, (int)code, tls, (unsigned long)[html length], firstByte, seconds]);
+            @"%@ · m.soundcloud.com · HTTP %ld · curl %d · TLS %ld · %lu байт · первый байт %.2f с · всего %.2f с",
+            kind, status, (int)code, tls, (unsigned long)[html length], firstByte, seconds]);
 
         NSString *error = nil;
         SearchResults results = { [NSMutableArray array], [NSMutableSet set], _category };
         if (code != CURLE_OK || status != 200) {
             if (code == CURLE_OPERATION_TIMEDOUT)
-                error = @"SoundCloud не ответил вовремя. Повторите поиск.";
+                error = @"SoundCloud не ответил вовремя.";
             else if (status)
-                error = [NSString stringWithFormat:@"Не удалось открыть поиск SoundCloud (HTTP %ld).", status];
+                error = [NSString stringWithFormat:@"Не удалось открыть страницу SoundCloud (HTTP %ld).", status];
             else
-                error = @"Не удалось подключиться к поиску SoundCloud.";
+                error = @"Не удалось подключиться к SoundCloud.";
         } else {
-            int cells = OblakoReadSearchMarkup([html bytes], [html length], _category, AcceptResult, &results);
-            OblakoNetworkLog([NSString stringWithFormat:@"Поиск · разбор HTML · категория %d · ячеек %d · принято %lu",
-                (int)_category, cells, (unsigned long)[results.entries count]]);
+            int cells = _collection ? OblakoReadCollectionMarkup([html bytes], [html length], AcceptResult, &results) :
+                OblakoReadSearchMarkup([html bytes], [html length], _category, AcceptResult, &results);
+            OblakoNetworkLog([NSString stringWithFormat:@"%@ · разбор HTML · категория %d · ячеек %d · принято %lu",
+                kind, (int)_category, cells, (unsigned long)[results.entries count]]);
             if (cells < 0 || (cells > 0 && ![results.entries count]))
-                error = @"SoundCloud вернул страницу без распознаваемой выдачи.";
+                error = _collection ? @"На публичной странице не удалось прочитать список треков." :
+                    @"SoundCloud вернул страницу без распознаваемой выдачи.";
         }
         NSArray *entries = results.entries;
         dispatch_async(dispatch_get_main_queue(), ^{
@@ -202,10 +219,10 @@ static int CancelTransfer(void *context, curl_off_t total, curl_off_t current, c
 }
 @end
 
-NSOperation *OblakoSearchResults(NSString *encodedQuery, OblakoSearchCategory category,
-    void (^completion)(NSOperation *operation, NSArray *entries, NSString *error))
+static NSOperation *FetchResults(NSString *address, OblakoSearchCategory category, BOOL collection,
+                                 SearchCompletion completion)
 {
-    if (category <= OblakoSearchAll || category >= OblakoSearchCategoryCount)
+    if (!address)
         return nil;
     static NSOperationQueue *queue;
     static dispatch_once_t once;
@@ -213,21 +230,36 @@ NSOperation *OblakoSearchResults(NSString *encodedQuery, OblakoSearchCategory ca
         queue = [[NSOperationQueue alloc] init];
         [queue setMaxConcurrentOperationCount:3];
     });
-    NSOperation *operation = [[[OblakoSearchOperation alloc] initWithQuery:encodedQuery
-        category:category completion:completion] autorelease];
+    NSOperation *operation = [[[OblakoSearchOperation alloc] initWithAddress:address
+        category:category collection:collection completion:completion] autorelease];
     [queue addOperation:operation];
     return operation;
 }
 
-static NSString *RenderedSearchScript(OblakoSearchCategory category, NSUInteger offset)
+NSOperation *OblakoSearchResults(NSString *encodedQuery, OblakoSearchCategory category, SearchCompletion completion)
+{
+    if (category <= OblakoSearchAll || category >= OblakoSearchCategoryCount)
+        return nil;
+    return FetchResults(SearchAddress(encodedQuery, category), category, NO, completion);
+}
+
+NSOperation *OblakoCollectionTracks(NSURL *url, OblakoSearchCategory category, SearchCompletion completion)
+{
+    return FetchResults(CollectionAddress(url, category), OblakoSearchTracks, YES, completion);
+}
+
+static NSString *RenderedRowsScript(OblakoSearchCategory category, BOOL collection, NSUInteger offset)
 {
     NSArray *panels = @[@"", @"Tracks", @"People", @"Playlists"];
+    NSString *selector = collection ? @"main ul[class^=\"List_VerticalList__\"]" :
+        [@"#search-results-tabs-panel-" stringByAppendingString:[panels objectAtIndex:category]];
+    NSString *scope = collection ? @"document.querySelector('main')" : @"panel";
     return [NSString stringWithFormat:
         @"(function(){"
-         "var panel=document.getElementById('search-results-tabs-panel-%@');"
+         "var panel=document.querySelector('%@');"
          "if(!panel)return '';"
          "var rows=panel.querySelectorAll('a[data-testid=\"cell-entity-link\"][href]');"
-         "var spinner=panel.querySelector('[data-testid=\"loading-spinner\"]');"
+         "var spinner=%@.querySelector('[data-testid=\"loading-spinner\"]');"
          "var start=%lu, entries=[];"
          "if(spinner && rows.length && rows.length<=start){"
          "rows[rows.length-1].scrollIntoView(false);"
@@ -239,31 +271,33 @@ static NSString *RenderedSearchScript(OblakoSearchCategory category, NSUInteger 
          "detail?detail.textContent:'',image?image.getAttribute('src')||'':'']);"
          "}"
          "return JSON.stringify([rows.length,!!spinner,document.readyState==='complete',entries]);"
-         "})()", [panels objectAtIndex:category], (unsigned long)offset];
+         "})()", selector, scope, (unsigned long)offset];
 }
 
 typedef void (^SearchMoreCompletion)(NSOperation *, NSArray *, NSUInteger, BOOL, NSString *);
 
 @interface OblakoSearchMoreOperation : NSOperation
 - (id)initWithAddress:(NSString *)address category:(OblakoSearchCategory)category
-    offset:(NSUInteger)offset existing:(NSArray *)existing completion:(SearchMoreCompletion)completion;
+    collection:(BOOL)collection offset:(NSUInteger)offset existing:(NSArray *)existing completion:(SearchMoreCompletion)completion;
 @end
 
 @implementation OblakoSearchMoreOperation {
     NSString *_url;
     OblakoSearchCategory _category;
+    BOOL _collection;
     NSUInteger _offset;
     NSArray *_existing;
     SearchMoreCompletion _completion;
 }
 
 - (id)initWithAddress:(NSString *)address category:(OblakoSearchCategory)category
-    offset:(NSUInteger)offset existing:(NSArray *)existing completion:(SearchMoreCompletion)completion
+    collection:(BOOL)collection offset:(NSUInteger)offset existing:(NSArray *)existing completion:(SearchMoreCompletion)completion
 {
     self = [super init];
     if (self) {
         _url = [address copy];
         _category = category;
+        _collection = collection;
         _offset = offset;
         _existing = [existing copy];
         _completion = [completion copy];
@@ -297,8 +331,8 @@ typedef void (^SearchMoreCompletion)(NSOperation *, NSArray *, NSUInteger, BOOL,
         NSArray *entries = results.entries;
         NSUInteger nextOffset = _offset;
         NSString *error = hasMore && ![entries count] ? @"SoundCloud пока не показал новые результаты." : nil;
-        OblakoNetworkLog([NSString stringWithFormat:@"Поиск · продолжение в WebKit · категория %d · добавлено %lu",
-            (int)_category, (unsigned long)[entries count]]);
+        OblakoNetworkLog([NSString stringWithFormat:@"%@ · продолжение в WebKit · категория %d · добавлено %lu",
+            _collection ? @"Список треков" : @"Поиск", (int)_category, (unsigned long)[entries count]]);
         dispatch_async(dispatch_get_main_queue(), ^{
             if (![self isCancelled])
                 _completion(self, entries, nextOffset, hasMore, error);
@@ -317,7 +351,7 @@ typedef void (^SearchMoreCompletion)(NSOperation *, NSArray *, NSUInteger, BOOL,
                 break;
             const char *address = yozora_core_url(core);
             if (address && strcmp(address, [_url UTF8String]) == 0) {
-                char *encoded = yozora_core_run_script(core, [RenderedSearchScript(_category, _offset) UTF8String]);
+                char *encoded = yozora_core_run_script(core, [RenderedRowsScript(_category, _collection, _offset) UTF8String]);
                 size_t length = encoded ? strlen(encoded) : 0;
                 NSData *json = length && length <= 128 * 1024 ? [NSData dataWithBytes:encoded length:length] : nil;
                 free(encoded);
@@ -360,11 +394,10 @@ typedef void (^SearchMoreCompletion)(NSOperation *, NSArray *, NSUInteger, BOOL,
 }
 @end
 
-NSOperation *OblakoSearchMore(NSString *encodedQuery, OblakoSearchCategory category,
-    NSUInteger offset, NSArray *existing, SearchMoreCompletion completion)
+static NSOperation *FetchMore(NSString *address, OblakoSearchCategory category, BOOL collection,
+                              NSUInteger offset, NSArray *existing, SearchMoreCompletion completion)
 {
-    if (![encodedQuery length] || category <= OblakoSearchAll || category >= OblakoSearchCategoryCount ||
-        [existing count] >= SearchResultLimit || offset >= RenderedRowLimit)
+    if (!address || [existing count] >= SearchResultLimit || offset >= RenderedRowLimit)
         return nil;
     static NSOperationQueue *queue;
     static dispatch_once_t once;
@@ -372,8 +405,22 @@ NSOperation *OblakoSearchMore(NSString *encodedQuery, OblakoSearchCategory categ
         queue = [[NSOperationQueue alloc] init];
         queue.maxConcurrentOperationCount = 1;
     });
-    NSOperation *operation = [[[OblakoSearchMoreOperation alloc] initWithAddress:SearchAddress(encodedQuery, category)
-        category:category offset:offset existing:existing completion:completion] autorelease];
+    NSOperation *operation = [[[OblakoSearchMoreOperation alloc] initWithAddress:address
+        category:category collection:collection offset:offset existing:existing completion:completion] autorelease];
     [queue addOperation:operation];
     return operation;
+}
+
+NSOperation *OblakoSearchMore(NSString *encodedQuery, OblakoSearchCategory category,
+    NSUInteger offset, NSArray *existing, SearchMoreCompletion completion)
+{
+    if (![encodedQuery length] || category <= OblakoSearchAll || category >= OblakoSearchCategoryCount)
+        return nil;
+    return FetchMore(SearchAddress(encodedQuery, category), category, NO, offset, existing, completion);
+}
+
+NSOperation *OblakoCollectionMore(NSURL *url, OblakoSearchCategory category, NSUInteger offset, NSArray *existing,
+    SearchMoreCompletion completion)
+{
+    return FetchMore(CollectionAddress(url, category), OblakoSearchTracks, YES, offset, existing, completion);
 }

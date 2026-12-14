@@ -138,7 +138,7 @@ static UILabel *Label(UIFont *font, UIColor *color)
     CFTimeInterval _bufferDeadline, _lastAdvance, _lastResume;
     CFTimeInterval _selectionTime;
     unsigned _playbackJobID;
-    BOOL _loggedFirstAdvance;
+    BOOL _loggedFirstAdvance, _retriedStartup;
     double _samplePosition;
     NSInteger _lastItemStatus, _lastBufferState;
     NSString *_message;
@@ -487,6 +487,12 @@ static UILabel *Label(UIFont *font, UIColor *color)
 
 - (void)startTrack
 {
+    _retriedStartup = NO;
+    [self startTrackAttempt];
+}
+
+- (void)startTrackAttempt
+{
     _selectionTime = CACurrentMediaTime();
     _playbackJobID = 0;
     _loggedFirstAdvance = NO;
@@ -529,6 +535,16 @@ static UILabel *Label(UIFont *font, UIColor *color)
     if (_playbackJobID)
         OblakoNetworkLog([NSString stringWithFormat:@"Трек #%u · +%.0f мс · %@",
             _playbackJobID, (CACurrentMediaTime() - _selectionTime) * 1000, stage]);
+}
+
+- (BOOL)retryStartup
+{
+    if (!_approved || !_wantsPlayback || _loggedFirstAdvance || _retriedStartup || !TrackURL([self entry]))
+        return NO;
+    _retriedStartup = YES;
+    [self logPlaybackStage:@"AVPlayer · сбой до первого движения позиции · повтор запуска того же трека"];
+    [self startTrackAttempt];
+    return YES;
 }
 
 - (void)fail:(NSString *)message
@@ -638,7 +654,8 @@ static UILabel *Label(UIFont *font, UIColor *color)
             [_source reportMedia:_mediaID event:YOZORA_MEDIA_ERROR value:3];
             [self clearPlayer];  // The widget may choose another source for this same track.
         } else {
-            [self fail:@"Не удалось воспроизвести поток. Попробуйте ещё раз."];
+            if (![self retryStartup])
+                [self fail:@"Не удалось воспроизвести поток. Попробуйте ещё раз."];
             return;
         }
     } else if (_source && item.status == AVPlayerItemStatusReadyToPlay) {
@@ -994,7 +1011,7 @@ static UILabel *Label(UIFont *font, UIColor *color)
         [self performSelectorOnMainThread:_cmd withObject:note waitUntilDone:NO];
         return;
     }
-    if (note.object == _player.currentItem)
+    if (note.object == _player.currentItem && ![self retryStartup])
         [self fail:@"Воспроизведение прервалось. Попробуйте ещё раз."];
 }
 

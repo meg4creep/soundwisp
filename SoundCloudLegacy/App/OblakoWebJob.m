@@ -89,6 +89,28 @@ static BOOL IsAudioSource(const yozora_media_request *request)
     });
 }
 
+- (BOOL)retryWidgetAt:(CFTimeInterval)now
+{
+    if (_attempt != WidgetParallel)
+        return NO;
+    // READY alone does not mean the widget started loading audio. Try a fresh iframe
+    // with an explicit play command unless api.js failed or an audio source arrived.
+    _attempt = !_sawMedia && _widgetStatus != 4 ? WidgetOrdered : WidgetDirect;
+    _sawWidget = _sawMedia = NO;
+    _activeMediaID = 0;
+    _widgetStatus = 0;
+    _retryPlayAt = 0;
+    _deadline = now + 15;
+    [self log:_attempt == WidgetOrdered ? @"запасная попытка · Widget API, play после READY" :
+        @"запасная попытка · прямая страница виджета"];
+    dispatch_async(dispatch_get_main_queue(), ^{
+        [_delegate webJobWillRetry:self];
+    });
+    char error[256] = {0};
+    return _attempt == WidgetOrdered ? [self loadWidgetWrapper] :
+        yozora_core_load(_core, [[_url absoluteString] UTF8String], error, sizeof(error)) != 0;
+}
+
 - (void)poll
 {
     if (!_core)
@@ -103,7 +125,11 @@ static BOOL IsAudioSource(const yozora_media_request *request)
     }
     if (state == YOZORA_LOAD_FAILED) {
         [self log:[NSString stringWithFormat:@"ошибка страницы %d", (int)yozora_core_page_error(_core)]];
-        [self fail:@"Не удалось открыть источник SoundCloud."];
+        if (![self retryWidgetAt:now]) {
+            [self fail:@"Не удалось открыть источник SoundCloud."];
+            return;
+        }
+        [self schedulePoll];
         return;
     }
 
@@ -167,7 +193,8 @@ static BOOL IsAudioSource(const yozora_media_request *request)
                 _deadline = now + 22;
                 _hadMedia = _sawMedia = YES;
                 [self log:@"виджет предложил первый HTTPS-источник"];
-            }
+            } else
+                _deadline = MAX(_deadline, now + 4);
         } else if (request.id == _activeMediaID) {
             if (request.command == YOZORA_MEDIA_CLOSE)
                 _activeMediaID = 0;
@@ -196,22 +223,7 @@ static BOOL IsAudioSource(const yozora_media_request *request)
     }
     if (now >= _deadline) {
         if (_attempt == WidgetParallel) {
-            // If api.js arrived after the iframe's READY, bind before navigating on the retry.
-            _attempt = _widgetStatus == 3 && !_sawMedia ? WidgetOrdered : WidgetDirect;
-            _sawWidget = _sawMedia = NO;
-            _activeMediaID = 0;
-            _widgetStatus = 0;
-            _retryPlayAt = 0;
-            _deadline = now + 15;
-            char error[256] = {0};
-            [self log:_attempt == WidgetOrdered ? @"запасная попытка · Widget API перед iframe" :
-                @"запасная попытка · прямая страница виджета"];
-            dispatch_async(dispatch_get_main_queue(), ^{
-                [_delegate webJobWillRetry:self];
-            });
-            BOOL loaded = _attempt == WidgetOrdered ? [self loadWidgetWrapper] :
-                yozora_core_load(_core, [[_url absoluteString] UTF8String], error, sizeof(error)) != 0;
-            if (!loaded) {
+            if (![self retryWidgetAt:now]) {
                 [self fail:@"Не удалось открыть виджет SoundCloud."];
                 return;
             }
@@ -221,6 +233,11 @@ static BOOL IsAudioSource(const yozora_media_request *request)
             return;
         }
     }
+    [self schedulePoll];
+}
+
+- (void)schedulePoll
+{
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC / 5), WebQueue(), ^{
         @autoreleasepool { [self poll]; }
     });

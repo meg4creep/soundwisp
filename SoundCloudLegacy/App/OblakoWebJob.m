@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+#import "OblakoLocalization.h"
 #import "OblakoWebJob.h"
 #import "OblakoLibrary.h"
 #import "OblakoNetwork.h"
@@ -62,7 +63,7 @@ static BOOL IsAudioSource(const yozora_media_request *request)
 
 - (void)log:(NSString *)message
 {
-    OblakoNetworkLog([NSString stringWithFormat:@"Трек #%u · +%.0f мс · %@",
+    OblakoNetworkLog([NSString stringWithFormat:OblakoL(@"log-playback-stage"),
         _jobID, (CACurrentMediaTime() - _startedAt) * 1000, message]);
 }
 
@@ -82,7 +83,7 @@ static BOOL IsAudioSource(const yozora_media_request *request)
 
 - (void)fail:(NSString *)message
 {
-    [self log:message];
+    [self log:OblakoL(message)];
     [self closeCore];
     dispatch_async(dispatch_get_main_queue(), ^{
         [_delegate webJob:self failed:message];
@@ -101,8 +102,8 @@ static BOOL IsAudioSource(const yozora_media_request *request)
     _widgetStatus = 0;
     _retryPlayAt = 0;
     _deadline = now + 15;
-    [self log:_attempt == WidgetOrdered ? @"запасная попытка · Widget API, play после READY" :
-        @"запасная попытка · прямая страница виджета"];
+    [self log:_attempt == WidgetOrdered ? OblakoL(@"log-widget-retry-ordered") :
+        OblakoL(@"log-widget-retry-direct")];
     dispatch_async(dispatch_get_main_queue(), ^{
         [_delegate webJobWillRetry:self];
     });
@@ -120,13 +121,13 @@ static BOOL IsAudioSource(const yozora_media_request *request)
     if (state != _lastLoadState || (state == YOZORA_LOAD_LOADING && now - _lastProgressLog >= 4)) {
         _lastProgressLog = now;
         _lastLoadState = state;
-        [self log:[NSString stringWithFormat:@"документ · состояние %d · загрузка %.0f%% · пауза движка %lld мс",
+        [self log:[NSString stringWithFormat:OblakoL(@"log-widget-document"),
             (int)state, yozora_core_progress(_core) * 100.0, yozora_core_stalled_ms()]];
     }
     if (state == YOZORA_LOAD_FAILED) {
-        [self log:[NSString stringWithFormat:@"ошибка страницы %d", (int)yozora_core_page_error(_core)]];
+        [self log:[NSString stringWithFormat:OblakoL(@"log-widget-page-error"), (int)yozora_core_page_error(_core)]];
         if (![self retryWidgetAt:now]) {
-            [self fail:@"Не удалось открыть источник SoundCloud."];
+            [self fail:@"source-error"];
             return;
         }
         [self schedulePoll];
@@ -150,7 +151,7 @@ static BOOL IsAudioSource(const yozora_media_request *request)
             _widgetStatus = status;
             switch (status) {
             case 1:
-                [self log:@"Widget API прислал READY, отправлена команда play"];
+                [self log:OblakoL(@"log-widget-ready")];
                 if (!_sawMedia) {
                     // The device log shows valid OPENs within about two seconds of READY.
                     _retryPlayAt = now + 3.5;
@@ -158,13 +159,13 @@ static BOOL IsAudioSource(const yozora_media_request *request)
                 }
                 break;
             case 2:
-                [self log:@"Widget API прислал ERROR"];
+                [self log:OblakoL(@"log-widget-error")];
                 break;
             case 3:
-                [self log:@"Widget API загружен, обработчики установлены"];
+                [self log:OblakoL(@"log-widget-handlers")];
                 break;
             case 4:
-                [self log:@"Widget API не загрузился"];
+                [self log:OblakoL(@"log-widget-load-failed")];
                 if (_attempt == WidgetOrdered)
                     _deadline = now;
                 break;
@@ -173,18 +174,18 @@ static BOOL IsAudioSource(const yozora_media_request *request)
     }
     if (widget && state == YOZORA_LOAD_COMPLETE && !_sawWidget) {
         _sawWidget = YES;
-        OblakoNetworkLog(@"Трек · контейнер виджета загружен");
+        OblakoNetworkLog(OblakoL(@"log-widget-container"));
     }
     while (yozora_core_take_media(_core, &request)) {
         if (request.command == YOZORA_MEDIA_OPEN || request.command == YOZORA_MEDIA_PLAY ||
             request.command == YOZORA_MEDIA_CLOSE)
-            [self log:[NSString stringWithFormat:@"медиа-команда %d · элемент %u · видео %d · принят контекст %d",
+            [self log:[NSString stringWithFormat:OblakoL(@"log-widget-media-command"),
                 (int)request.command, request.id, request.video, widget]];
         if (!widget)
             continue;
         if (request.command == YOZORA_MEDIA_OPEN) {
             if (!IsAudioSource(&request)) {
-                [self log:request.video ? @"виджет запросил видео" : @"источник не является HTTPS-аудио с CDN SoundCloud"];
+                [self log:request.video ? OblakoL(@"log-widget-video") : OblakoL(@"log-widget-unsupported-source")];
                 yozora_core_media_event(_core, request.id, YOZORA_MEDIA_ERROR, 4, 0);
                 continue;
             }
@@ -192,7 +193,7 @@ static BOOL IsAudioSource(const yozora_media_request *request)
             if (!_sawMedia) {
                 _deadline = now + 22;
                 _hadMedia = _sawMedia = YES;
-                [self log:@"виджет предложил первый HTTPS-источник"];
+                [self log:OblakoL(@"log-widget-first-source")];
             } else
                 _deadline = MAX(_deadline, now + 4);
         } else if (request.id == _activeMediaID) {
@@ -208,7 +209,7 @@ static BOOL IsAudioSource(const yozora_media_request *request)
     }
 
     if (!direct && _widgetStatus == 2 && !_sawMedia) {
-        [self fail:@"Виджет SoundCloud сообщил об ошибке трека."];
+        [self fail:@"widget-track-error"];
         return;
     }
     if (widget && _widgetStatus == 1 && !direct && !_sawMedia &&
@@ -218,18 +219,18 @@ static BOOL IsAudioSource(const yozora_media_request *request)
         char *result = yozora_core_run_script(_core,
             "document.dispatchEvent(new Event('soundwisp-retry-play',{cancelable:true}))?'ignored':'sent'");
         [self log:result && strcmp(result, "sent") == 0 ?
-            @"Widget API · повтор команды play после READY без OPEN" : @"Widget API · повтор команды play не отправлен"];
+            OblakoL(@"log-widget-play-retry") : OblakoL(@"log-widget-play-retry-failed")];
         free(result);
     }
     if (now >= _deadline) {
         if (_attempt == WidgetParallel) {
             if (![self retryWidgetAt:now]) {
-                [self fail:@"Не удалось открыть виджет SoundCloud."];
+                [self fail:@"widget-open-error"];
                 return;
             }
         } else {
-            [self fail:_hadMedia ? @"SoundCloud не запустил этот поток." :
-                @"Виджет SoundCloud не выдал поток для трека."];
+            [self fail:_hadMedia ? @"widget-play-error" :
+                @"widget-no-stream"];
             return;
         }
     }
@@ -279,12 +280,12 @@ static BOOL IsAudioSource(const yozora_media_request *request)
     static unsigned nextJobID;
     _jobID = ++nextJobID;
     _startedAt = selectedAt;
-    [self log:@"начало · официальный iframe · Media Source выключен"];
-    OblakoLogMemory(@"до запуска трека");
+    [self log:OblakoL(@"log-widget-start")];
+    OblakoLogMemory(OblakoL(@"log-before-track"));
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC * 52), dispatch_get_main_queue(), ^{
         if (_delegate) {
-            [self log:[NSString stringWithFormat:@"общий тайм-аут · пауза движка %lld мс", yozora_core_stalled_ms()]];
-            [_delegate webJob:self failed:@"Истекло время запуска трека."];
+            [self log:[NSString stringWithFormat:OblakoL(@"log-widget-timeout"), yozora_core_stalled_ms()]];
+            [_delegate webJob:self failed:@"playback-start-timeout"];
         }
     });
     NSString *fonts = [[[NSBundle mainBundle] resourcePath] stringByAppendingPathComponent:@"fonts"];
@@ -295,13 +296,13 @@ static BOOL IsAudioSource(const yozora_media_request *request)
             _core = roots ? yozora_core_create([fonts fileSystemRepresentation],
                 [roots fileSystemRepresentation], error, sizeof(error)) : NULL;
             if (!_core) {
-                [self fail:@"Не удалось запустить подключение к SoundCloud."];
+                [self fail:@"widget-connection-error"];
                 return;
             }
             yozora_core_configure_soundwisp(_core, 0, 0);
             yozora_core_resize(_core, 360, 166, 1);
             if (![self loadWidgetWrapper]) {
-                [self fail:@"Не удалось открыть адрес SoundCloud."];
+                [self fail:@"widget-url-error"];
                 return;
             }
             _deadline = CACurrentMediaTime() + 18;

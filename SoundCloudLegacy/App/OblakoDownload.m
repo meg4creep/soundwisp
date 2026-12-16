@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+#import "OblakoLocalization.h"
 #import "OblakoDownload.h"
 #import "OblakoNetwork.h"
 #import <AudioToolbox/AudioFile.h>
@@ -11,21 +12,21 @@
 
 static const unsigned long long MaxBytes = 100ULL * 1024 * 1024;
 
-NSString *OblakoDownloadLinkError(NSURL *url)
+NSError *OblakoDownloadLinkError(NSURL *url)
 {
     NSString *host = [[url host] lowercaseString];
     if (![[[url scheme] lowercaseString] isEqualToString:@"https"] || ![host length] ||
         [url user] || [url password] || ([url port] && [[url port] integerValue] != 443))
-        return @"Нужна прямая HTTPS-ссылка на аудиофайл.";
+        return OblakoError(@"download-https-required", 0);
     host = [host stringByTrimmingCharactersInSet:[NSCharacterSet characterSetWithCharactersInString:@"."]];
     NSCharacterSet *invalid = [[NSCharacterSet characterSetWithCharactersInString:
         @"abcdefghijklmnopqrstuvwxyz0123456789-."] invertedSet];
     if (![host length] || [host rangeOfCharacterFromSet:invalid].location != NSNotFound)
-        return @"Проверьте адрес аудиофайла.";
+        return OblakoError(@"download-check-url", 0);
     for (NSString *domain in [NSArray arrayWithObjects:@"soundcloud.com", @"soundcloud.cloud",
          @"sndcdn.com", @"snd.sc", @"soundcloud.app.goo.gl", nil]) {
         if ([host isEqualToString:domain] || [host hasSuffix:[@"." stringByAppendingString:domain]])
-            return @"Эта загрузка принимает прямые ссылки от авторов. Потоки SoundCloud здесь не сохраняются.";
+            return OblakoError(@"download-author-links", 0);
     }
     return nil;
 }
@@ -33,7 +34,7 @@ NSString *OblakoDownloadLinkError(NSURL *url)
 @interface OblakoDownloadOperation : NSOperation
 - (id)initWithURL:(NSURL *)url folder:(NSString *)folder
     progress:(void (^)(NSOperation *, unsigned long long, unsigned long long))progress
-    completion:(void (^)(NSOperation *, NSString *))completion;
+    completion:(void (^)(NSOperation *, NSError *))completion;
 - (void)reportBytes:(unsigned long long)bytes total:(unsigned long long)total;
 @end
 
@@ -109,23 +110,23 @@ static NSString *DestinationBase(NSURL *url)
     [invalid release];
     name = [name stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
     if (![name length] || [name hasPrefix:@"."])
-        return @"Аудиофайл";
+        return OblakoL(@"audio-file");
     if ([name length] > 45)
         name = [name substringWithRange:[name rangeOfComposedCharacterSequencesForRange:NSMakeRange(0, 45)]];
-    return [[name dataUsingEncoding:NSUTF8StringEncoding] length] < 180 ? name : @"Аудиофайл";
+    return [[name dataUsingEncoding:NSUTF8StringEncoding] length] < 180 ? name : OblakoL(@"audio-file");
 }
 
 @implementation OblakoDownloadOperation {
     NSURL *_url;
     NSString *_folder;
     void (^_progress)(NSOperation *, unsigned long long, unsigned long long);
-    void (^_completion)(NSOperation *, NSString *);
+    void (^_completion)(NSOperation *, NSError *);
     NSTimeInterval _lastProgress;
 }
 
 - (id)initWithURL:(NSURL *)url folder:(NSString *)folder
     progress:(void (^)(NSOperation *, unsigned long long, unsigned long long))progress
-    completion:(void (^)(NSOperation *, NSString *))completion
+    completion:(void (^)(NSOperation *, NSError *))completion
 {
     self = [super init];
     if (self) {
@@ -149,12 +150,12 @@ static NSString *DestinationBase(NSURL *url)
     });
 }
 
-- (NSString *)fetch:(FILE *)file
+- (NSError *)fetch:(FILE *)file
 {
     NSString *roots = [[NSBundle mainBundle] pathForResource:@"ca-bundle" ofType:@"crt"];
     CURL *handle = roots ? curl_easy_init() : NULL;
     if (!handle)
-        return @"Не удалось запустить защищённую загрузку.";
+        return OblakoError(@"download-secure-start-error", 0);
 
     DownloadTransfer transfer = { file, self, 0, NO };
     curl_easy_setopt(handle, CURLOPT_PROTOCOLS_STR, "https");
@@ -175,13 +176,13 @@ static NSString *DestinationBase(NSURL *url)
     curl_easy_setopt(handle, CURLOPT_XFERINFODATA, &transfer);
 
     NSURL *url = _url;
-    NSString *error = nil;
+    NSError *error = nil;
     for (NSUInteger hop = 0; hop <= 3; hop++) {
         error = OblakoDownloadLinkError(url);
         if (error || [self isCancelled])
             break;
         if (hop && (fflush(file) != 0 || ftruncate(fileno(file), 0) != 0 || fseek(file, 0, SEEK_SET) != 0)) {
-            error = @"Не удалось записать файл. Проверьте свободное место.";
+            error = OblakoError(@"download-write-error", 0);
             break;
         }
         transfer.bytes = 0;
@@ -191,16 +192,16 @@ static NSString *DestinationBase(NSURL *url)
         long status = 0, tls = 0;
         curl_easy_getinfo(handle, CURLINFO_RESPONSE_CODE, &status);
         curl_easy_getinfo(handle, CURLINFO_SSL_VERIFYRESULT, &tls);
-        OblakoNetworkLog([NSString stringWithFormat:@"Загрузка файла · HTTP %ld · curl %d · TLS %ld · %llu байт",
+        OblakoNetworkLog([NSString stringWithFormat:OblakoL(@"log-download"),
             status, (int)code, tls, transfer.bytes]);
         if ([self isCancelled])
             break;
         if (transfer.tooLarge || code == CURLE_FILESIZE_EXCEEDED)
-            error = @"Файл больше 100 МБ.";
+            error = OblakoError(@"download-too-large", 0);
         else if (ferror(file))
-            error = @"Не удалось записать файл. Проверьте свободное место.";
+            error = OblakoError(@"download-write-error", 0);
         else if (code != CURLE_OK)
-            error = @"Не удалось загрузить файл. Проверьте ссылку и подключение.";
+            error = OblakoError(@"download-failed", 0);
         else if (status >= 300 && status < 400) {
             char *redirect = NULL;
             curl_easy_getinfo(handle, CURLINFO_REDIRECT_URL, &redirect);
@@ -208,50 +209,50 @@ static NSString *DestinationBase(NSURL *url)
                 url = [NSURL URLWithString:[NSString stringWithUTF8String:redirect]];
                 continue;
             }
-            error = @"Сервер не выдал прямую ссылку на файл.";
+            error = OblakoError(@"download-redirect-error", 0);
         } else if (status != 200)
-            error = [NSString stringWithFormat:@"Сервер вернул HTTP %ld.", status];
+            error = status ? OblakoError(@"download-http-error", status) : OblakoError(@"download-failed", 0);
         else if (!transfer.bytes)
-            error = @"Сервер вернул пустой файл.";
+            error = OblakoError(@"download-empty", 0);
         break;
     }
     curl_easy_cleanup(handle);
     return error;
 }
 
-- (NSString *)download
+- (NSError *)download
 {
     if (![_folder length])
-        return @"Папка для файлов недоступна.";
+        return OblakoError(@"download-folder-unavailable", 0);
     NSString *pattern = [_folder stringByAppendingPathComponent:@".soundwisp-download-XXXXXX"];
     char *buffer = strdup([pattern fileSystemRepresentation]);
     if (!buffer)
-        return @"Не удалось создать временный файл.";
+        return OblakoError(@"download-temp-create-error", 0);
     int fd = mkstemp(buffer);
     if (fd < 0) {
         free(buffer);
-        return @"Не удалось создать файл. Проверьте свободное место.";
+        return OblakoError(@"download-create-error", 0);
     }
     NSString *temp = [[NSFileManager defaultManager] stringWithFileSystemRepresentation:buffer length:strlen(buffer)];
     free(buffer);
     FILE *file = fdopen(fd, "wb");
-    NSString *error;
+    NSError *error;
     if (file) {
         error = [self fetch:file];
         if (fclose(file) != 0 && !error)
-            error = @"Не удалось записать файл. Проверьте свободное место.";
+            error = OblakoError(@"download-write-error", 0);
     } else {
         close(fd);
-        error = @"Не удалось открыть временный файл.";
+        error = OblakoError(@"download-temp-open-error", 0);
     }
 
     if (!error && ![self isCancelled]) {
         NSString *extension = AudioExtension(temp);
         if (!extension) {
-            error = @"По ссылке нет поддерживаемого аудиофайла. Нужен MP3, M4A, AAC, WAV или AIFF.";
+            error = OblakoError(@"download-unsupported-format", 0);
         } else {
             NSString *base = DestinationBase(_url);
-            error = @"Не удалось сохранить аудиофайл.";
+            error = OblakoError(@"download-save-error", 0);
             for (NSUInteger number = 1; number <= 100 && ![self isCancelled]; number++) {
                 NSString *name = number == 1 ? base : [NSString stringWithFormat:@"%@ (%lu)", base, (unsigned long)number];
                 NSString *path = [_folder stringByAppendingPathComponent:[name stringByAppendingPathExtension:extension]];
@@ -273,7 +274,7 @@ static NSString *DestinationBase(NSURL *url)
     @autoreleasepool {
         if ([self isCancelled])
             return;
-        NSString *error = [self download];
+        NSError *error = [self download];
         dispatch_async(dispatch_get_main_queue(), ^{
             if (![self isCancelled])
                 _completion(self, error);
@@ -293,7 +294,7 @@ static NSString *DestinationBase(NSURL *url)
 
 NSOperation *OblakoDownloadAudio(NSURL *url, NSString *folder,
     void (^progress)(NSOperation *, unsigned long long, unsigned long long),
-    void (^completion)(NSOperation *, NSString *))
+    void (^completion)(NSOperation *, NSError *))
 {
     static NSOperationQueue *queue;
     static dispatch_once_t once;

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+#import "OblakoLocalization.h"
 #import "OblakoComments.h"
 #import "OblakoNetwork.h"
 #import "OblakoPlaylists.h"
@@ -7,6 +8,7 @@
 #include <math.h>
 
 NSString *const OblakoCommentsKey = @"soundwisp.comments";
+NSString *const OblakoCommentPageUpdated = @"soundwisp.commentPageUpdated";
 
 static NSDictionary *Map(id value)
 {
@@ -61,6 +63,19 @@ static NSDictionary *EntityData(NSDictionary *entities, NSString *kind, NSString
     return Map([Map([byKey objectForKey:key]) objectForKey:@"data"]);
 }
 
+static NSString *CommentAuthor(NSDictionary *comment, NSDictionary *entities)
+{
+    id reference = [comment objectForKey:@"user"];
+    NSString *name = Text([Map(reference) objectForKey:@"username"]);
+    if ([name length])
+        return name;
+    NSString *key = Text(reference) ?: Text([comment objectForKey:@"user_urn"]);
+    id userID = [comment objectForKey:@"user_id"];
+    if (!key && [userID isKindOfClass:[NSNumber class]])
+        key = [NSString stringWithFormat:@"soundcloud:users:%@", userID];
+    return Text([EntityData(entities, @"users", key) objectForKey:@"username"]);
+}
+
 static NSArray *ReadComments(NSData *html, NSURL *url)
 {
     NSDictionary *page = PageProperties(html);
@@ -87,16 +102,16 @@ static NSArray *ReadComments(NSData *html, NSURL *url)
         NSDictionary *comment = EntityData(entities, @"comments", key);
         if (![[comment objectForKey:@"track_id"] isEqual:[track objectForKey:@"id"]])
             continue;
-        NSString *body = [Text([comment objectForKey:@"body"]) stringByTrimmingCharactersInSet:
-            [NSCharacterSet whitespaceAndNewlineCharacterSet]];
-        if (![body length])
+        NSString *body = Text([comment objectForKey:@"body"]);
+        if (![[body stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]] length])
             continue;
-        if ([body length] > 420)
-            body = [body substringWithRange:[body rangeOfComposedCharacterSequencesForRange:NSMakeRange(0, 420)]];
         id timestamp = [comment objectForKey:@"timestamp"];
         double ms = [timestamp isKindOfClass:[NSNumber class]] &&
             CFGetTypeID((CFTypeRef)timestamp) != CFBooleanGetTypeID() ? [timestamp doubleValue] : NAN;
         NSMutableDictionary *row = [NSMutableDictionary dictionaryWithObject:body forKey:@"body"];
+        NSString *author = CommentAuthor(comment, entities);
+        if ([author length])
+            [row setObject:author forKey:@"author"];
         if (isfinite(ms) && ms >= 0 && ms < 360000000)
             [row setObject:@(ms) forKey:@"time"];
         [rows addObject:row];
@@ -106,23 +121,67 @@ static NSArray *ReadComments(NSData *html, NSURL *url)
     return rows;
 }
 
+@implementation OblakoCommentPage {
+    NSURL *_track;
+    NSArray *_rows;
+    BOOL _loading;
+}
+@synthesize track = _track, rows = _rows, loading = _loading;
+
+- (id)initWithTrack:(NSURL *)track
+{
+    self = [super init];
+    if (self)
+        _track = [track copy];
+    return self;
+}
+
+- (void)load
+{
+    if (_loading || _rows)
+        return;
+    _loading = YES;
+    OblakoFetchCommentPage(_track, ^(NSData *data) {
+        dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_LOW, 0), ^{
+            @autoreleasepool {
+                NSArray *rows = ReadComments(data, _track);
+                dispatch_async(dispatch_get_main_queue(), ^{
+                    _loading = NO;
+                    _rows = [rows copy];
+                    OblakoNetworkLog([NSString stringWithFormat:OblakoL(@"log-comment-result"),
+                        rows ? OblakoL(@"log-html-parsed") : OblakoL(@"log-html-unavailable"), (unsigned long)[rows count]]);
+                    [[NSNotificationCenter defaultCenter] postNotificationName:OblakoCommentPageUpdated object:self];
+                });
+            }
+        });
+    });
+}
+
+- (void)dealloc
+{
+    [_track release];
+    [_rows release];
+    [super dealloc];
+}
+@end
+
 @interface OblakoCommentsController : UITableViewController
-- (id)initWithTrack:(NSURL *)track seek:(BOOL (^)(double))seek;
+- (id)initWithPage:(OblakoCommentPage *)page seek:(BOOL (^)(double))seek;
 @end
 
 @implementation OblakoCommentsController {
-    NSURL *_track;
-    NSArray *_rows;
+    OblakoCommentPage *_page;
     BOOL (^_seek)(double);
-    BOOL _loading;
 }
 
-- (id)initWithTrack:(NSURL *)track seek:(BOOL (^)(double))seek
+- (id)initWithPage:(OblakoCommentPage *)page seek:(BOOL (^)(double))seek
 {
     self = [super initWithStyle:UITableViewStylePlain];
     if (self) {
-        _track = [track copy];
+        _page = [page retain];
         _seek = [seek copy];
+        [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(pageUpdated:)
+            name:OblakoCommentPageUpdated object:page];
     }
     return self;
 }
@@ -139,49 +198,23 @@ static NSArray *ReadComments(NSData *html, NSURL *url)
     self.tableView.tableFooterView = status ? label : [[[UIView alloc] initWithFrame:CGRectZero] autorelease];
 }
 
-- (void)viewDidLoad
-{
-    [super viewDidLoad];
-    self.title = @"Комментарии";
-    OblakoStyleTable(self.tableView);
-    if (_rows) {
-        [self setStatus:[_rows count] ? nil : @"Комментариев пока нет."];
-        return;
-    }
-    [self setStatus:@"Загружаем комментарии…"];
-    if (_loading)
-        return;
-    _loading = YES;
-    OblakoFetchCommentPage(_track, ^(NSData *data) {
-        dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_LOW, 0), ^{
-            @autoreleasepool {
-                NSArray *rows = ReadComments(data, _track);
-                dispatch_async(dispatch_get_main_queue(), ^{
-                    _loading = NO;
-                    [_rows release];
-                    _rows = [rows copy];
-                    OblakoNetworkLog([NSString stringWithFormat:@"Комментарии · %@ · строк %lu",
-                        rows ? @"HTML распознан" : @"HTML недоступен", (unsigned long)[rows count]]);
-                    if ([self isViewLoaded]) {
-                        [self setStatus:!rows ? @"Не удалось загрузить комментарии." :
-                            ([rows count] ? nil : @"Комментариев пока нет.")];
-                        [self.tableView reloadData];
-                    }
-                });
-            }
-        });
-    });
-}
-
 - (void)viewWillAppear:(BOOL)animated
 {
     [super viewWillAppear:animated];
+    self.title = OblakoL(@"comments");
     OblakoStyleTable(self.tableView);
-    UIView *footer = self.tableView.tableFooterView;
-    if ([footer isKindOfClass:[UILabel class]]) {
-        footer.backgroundColor = OblakoBackgroundColor();
-        [(UILabel *)footer setTextColor:OblakoSecondaryTextColor()];
-    }
+    [_page load];
+    [self pageUpdated:nil];
+}
+
+- (void)pageUpdated:(NSNotification *)note
+{
+    (void)note;
+    if (![self isViewLoaded])
+        return;
+    NSArray *rows = _page.rows;
+    [self setStatus:_page.loading ? OblakoL(@"comments-loading") :
+        (!rows ? OblakoL(@"comments-load-error") : ([rows count] ? nil : OblakoL(@"comments-empty")))];
     [self.tableView reloadData];
 }
 
@@ -189,12 +222,12 @@ static NSArray *ReadComments(NSData *html, NSURL *url)
 {
     (void)table;
     (void)section;
-    return (NSInteger)[_rows count];
+    return (NSInteger)[_page.rows count];
 }
 
 - (CGFloat)tableView:(UITableView *)table heightForRowAtIndexPath:(NSIndexPath *)index
 {
-    NSString *body = [[_rows objectAtIndex:index.row] objectForKey:@"body"];
+    NSString *body = [[_page.rows objectAtIndex:index.row] objectForKey:@"body"];
     CGSize size = [body sizeWithFont:[UIFont systemFontOfSize:15]
         constrainedToSize:CGSizeMake(MAX(80, table.bounds.size.width - 55), 132)
         lineBreakMode:UILineBreakModeWordWrap];
@@ -203,7 +236,7 @@ static NSArray *ReadComments(NSData *html, NSURL *url)
 
 - (UITableViewCell *)tableView:(UITableView *)table cellForRowAtIndexPath:(NSIndexPath *)index
 {
-    NSDictionary *row = [_rows objectAtIndex:index.row];
+    NSDictionary *row = [_page.rows objectAtIndex:index.row];
     NSNumber *time = [row objectForKey:@"time"];
     NSString *reuse = time ? @"TimedComment" : @"Comment";
     UITableViewCell *cell = [table dequeueReusableCellWithIdentifier:reuse];
@@ -230,29 +263,29 @@ static NSArray *ReadComments(NSData *html, NSURL *url)
 - (void)tableView:(UITableView *)table didSelectRowAtIndexPath:(NSIndexPath *)index
 {
     [table deselectRowAtIndexPath:index animated:YES];
-    NSNumber *time = [[_rows objectAtIndex:index.row] objectForKey:@"time"];
+    NSNumber *time = [[_page.rows objectAtIndex:index.row] objectForKey:@"time"];
     if (!time)
         return;
     if (_seek([time doubleValue] / 1000)) {
         [self.navigationController popViewControllerAnimated:YES];
     } else {
-        UIAlertView *alert = [[[UIAlertView alloc] initWithTitle:@"Позиция пока недоступна"
-            message:@"Дождитесь загрузки звука или выберите другой таймкод." delegate:nil
-            cancelButtonTitle:@"Закрыть" otherButtonTitles:nil] autorelease];
+        UIAlertView *alert = [[[UIAlertView alloc] initWithTitle:OblakoL(@"seek-unavailable")
+            message:OblakoL(@"seek-unavailable-detail") delegate:nil
+            cancelButtonTitle:OblakoL(@"close") otherButtonTitles:nil] autorelease];
         [alert show];
     }
 }
 
 - (void)dealloc
 {
-    [_track release];
-    [_rows release];
+    [[NSNotificationCenter defaultCenter] removeObserver:self];
+    [_page release];
     [_seek release];
     [super dealloc];
 }
 @end
 
-UIViewController *OblakoComments(NSURL *track, BOOL (^seek)(double))
+UIViewController *OblakoComments(OblakoCommentPage *page, BOOL (^seek)(double))
 {
-    return [[[OblakoCommentsController alloc] initWithTrack:track seek:seek] autorelease];
+    return [[[OblakoCommentsController alloc] initWithPage:page seek:seek] autorelease];
 }

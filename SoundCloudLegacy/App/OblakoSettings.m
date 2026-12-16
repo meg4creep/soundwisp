@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+#import "OblakoLocalization.h"
 #import "OblakoSettings.h"
 #import "OblakoComments.h"
 #import "OblakoNetwork.h"
@@ -37,10 +38,10 @@ static const OblakoAudioMode AudioModes[] = {OblakoAudioSpeed, OblakoAudioBalanc
 - (void)viewDidLoad
 {
     [super viewDidLoad];
-    self.title = @"Качество звука";
+    self.title = OblakoL(@"audio-quality-settings");
     OblakoStyleTable(self.tableView);
     self.tableView.tableFooterView = SettingsLabel(MAX(0, self.tableView.bounds.size.width - 32), 88,
-        @"Настройка применяется к следующим трекам.\nБитрейт можно выбрать, когда SoundCloud отдаёт несколько совместимых вариантов.");
+        OblakoL(@"audio-quality-guide"));
 }
 
 - (NSInteger)tableView:(UITableView *)table numberOfRowsInSection:(NSInteger)section
@@ -53,7 +54,7 @@ static const OblakoAudioMode AudioModes[] = {OblakoAudioSpeed, OblakoAudioBalanc
 - (UITableViewCell *)tableView:(UITableView *)table cellForRowAtIndexPath:(NSIndexPath *)index
 {
     (void)table;
-    NSArray *details = @[@"Меньший битрейт и быстрый старт", @"Автоматический выбор", @"Наибольший доступный битрейт"];
+    NSArray *details = @[OblakoL(@"audio-speed-detail"), OblakoL(@"audio-balanced-detail"), OblakoL(@"audio-quality-detail")];
     OblakoAudioMode mode = AudioModes[index.row];
     UITableViewCell *cell = SettingsCell(OblakoAudioModeTitle(mode), [details objectAtIndex:index.row]);
     cell.accessoryView = nil;
@@ -84,7 +85,7 @@ static const OblakoAudioMode AudioModes[] = {OblakoAudioSpeed, OblakoAudioBalanc
 - (void)viewDidLoad
 {
     [super viewDidLoad];
-    self.title = @"Авторы";
+    self.title = OblakoL(@"credits");
     OblakoStyleTable(self.tableView);
     self.tableView.allowsSelection = NO;
     self.tableView.tableFooterView = [[[UIView alloc] initWithFrame:CGRectZero] autorelease];
@@ -115,7 +116,7 @@ static const OblakoAudioMode AudioModes[] = {OblakoAudioSpeed, OblakoAudioBalanc
     header.backgroundColor = OblakoBackgroundColor();
     if (section != 1) {
         UILabel *label = SettingsLabel(header.bounds.size.width - 20, height,
-            section == 0 ? @"Разработчики" : @"Тестировщики");
+            section == 0 ? OblakoL(@"developers") : OblakoL(@"testers"));
         label.frame = CGRectOffset(label.frame, 10, 0);
         label.textAlignment = UITextAlignmentLeft;
         label.font = [UIFont boldSystemFontOfSize:14];
@@ -138,7 +139,7 @@ static const OblakoAudioMode AudioModes[] = {OblakoAudioSpeed, OblakoAudioBalanc
     if (index.section == 0)
         cell = SettingsCell(@"@meg4creepdev", nil);
     else if (index.section == 1) {
-        cell = SettingsCell(@"отдельная благодарность @sqmrakdev и @anazerka", @"За Yozora и наработки для плеера");
+        cell = SettingsCell(OblakoL(@"credits-thanks"), OblakoL(@"credits-yozora"));
         cell.textLabel.numberOfLines = 2;
         cell.textLabel.font = [UIFont boldSystemFontOfSize:16];
     } else
@@ -150,6 +151,7 @@ static const OblakoAudioMode AudioModes[] = {OblakoAudioSpeed, OblakoAudioBalanc
 
 typedef enum {
     SettingsTheme,
+    SettingsLanguage,
     SettingsAudio,
     SettingsComments,
     SettingsDiagnostics,
@@ -165,12 +167,6 @@ typedef enum {
 @implementation SCSettingsController
 @synthesize browserDelegate = _browserDelegate;
 
-- (void)viewDidLoad
-{
-    [super viewDidLoad];
-    self.title = @"Настройки";
-}
-
 - (void)viewWillAppear:(BOOL)animated
 {
     [super viewWillAppear:animated];
@@ -179,6 +175,8 @@ typedef enum {
 
 - (void)updateAppearance
 {
+    self.title = OblakoL(@"settings");
+    OblakoStyleNavigation(self.navigationController);
     OblakoStyleTable(self.tableView);
     NSString *version = [[NSBundle mainBundle] objectForInfoDictionaryKey:@"SoundwispRelease"];
     self.tableView.tableFooterView = SettingsLabel(self.tableView.bounds.size.width, 56,
@@ -193,18 +191,54 @@ typedef enum {
     return SettingsRowCount;
 }
 
+- (CGFloat)tableView:(UITableView *)table heightForRowAtIndexPath:(NSIndexPath *)index
+{
+    return index.row == SettingsLanguage ? 94 : table.rowHeight;
+}
+
+- (UITableViewCell *)languageCellForTable:(UITableView *)table
+{
+    UITableViewCell *cell = SettingsCell(nil, nil);
+    cell.accessoryView = nil;
+    cell.selectionStyle = UITableViewCellSelectionStyleNone;
+    CGFloat width = table.bounds.size.width - 24;
+    UILabel *label = SettingsLabel(width, 31, OblakoL(@"language"));
+    label.frame = CGRectOffset(label.frame, 12, 4);
+    label.backgroundColor = [UIColor clearColor];
+    label.textColor = OblakoTextColor();
+    label.textAlignment = UITextAlignmentLeft;
+    label.font = [UIFont boldSystemFontOfSize:17];
+    label.isAccessibilityElement = NO;
+    [cell.contentView addSubview:label];
+
+    UISegmentedControl *choices = [[[UISegmentedControl alloc] initWithItems:@[
+        OblakoLanguageTitle(OblakoLanguageSystem), OblakoLanguageTitle(OblakoLanguageRussian),
+        OblakoLanguageTitle(OblakoLanguageEnglish)]] autorelease];
+    choices.frame = CGRectMake(12, 41, width, 39);
+    choices.autoresizingMask = UIViewAutoresizingFlexibleWidth;
+    choices.segmentedControlStyle = UISegmentedControlStyleBar;
+    choices.tintColor = OblakoLightTheme() ? OblakoAccentColor() : OblakoSurfaceColor();
+    choices.accessibilityLabel = OblakoL(@"language");
+    choices.selectedSegmentIndex = OblakoPreferredLanguage();
+    [choices addTarget:self action:@selector(languageChanged:) forControlEvents:UIControlEventValueChanged];
+    [cell.contentView addSubview:choices];
+    cell.isAccessibilityElement = NO;
+    return cell;
+}
+
 - (UITableViewCell *)tableView:(UITableView *)table cellForRowAtIndexPath:(NSIndexPath *)index
 {
     (void)table;
     switch (index.row) {
-    case SettingsAudio: return SettingsCell(@"Качество звука", OblakoAudioModeTitle(OblakoPreferredAudioMode()));
-    case SettingsDiagnostics: return SettingsCell(@"Диагностика", @"Подключение и проверка звука");
-    case SettingsSafari: return SettingsCell(@"SoundCloud в Safari", @"Сайт и вход в аккаунт");
-    case SettingsCredits: return SettingsCell(@"Авторы", nil);
+    case SettingsLanguage: return [self languageCellForTable:table];
+    case SettingsAudio: return SettingsCell(OblakoL(@"audio-quality-settings"), OblakoAudioModeTitle(OblakoPreferredAudioMode()));
+    case SettingsDiagnostics: return SettingsCell(OblakoL(@"diagnostics"), OblakoL(@"diagnostics-detail"));
+    case SettingsSafari: return SettingsCell(OblakoL(@"safari"), OblakoL(@"safari-detail"));
+    case SettingsCredits: return SettingsCell(OblakoL(@"credits"), nil);
     default: break;
     }
     BOOL theme = index.row == SettingsTheme;
-    UITableViewCell *cell = theme ? SettingsCell(@"Светлая тема", nil) : SettingsCell(@"Комментарии", @"Таймкоды в плеере");
+    UITableViewCell *cell = theme ? SettingsCell(OblakoL(@"light-theme"), nil) : SettingsCell(OblakoL(@"comments"), OblakoL(@"comments-detail"));
     cell.selectionStyle = UITableViewCellSelectionStyleNone;
     UISwitch *toggle = [[[UISwitch alloc] initWithFrame:CGRectZero] autorelease];
     toggle.on = theme ? OblakoLightTheme() : [[NSUserDefaults standardUserDefaults] boolForKey:OblakoCommentsKey];
@@ -237,6 +271,13 @@ typedef enum {
     default:
         break;
     }
+}
+
+- (void)languageChanged:(UISegmentedControl *)sender
+{
+    OblakoSetPreferredLanguage((OblakoLanguage)sender.selectedSegmentIndex);
+    [self updateAppearance];
+    UIAccessibilityPostNotification(UIAccessibilityLayoutChangedNotification, nil);
 }
 
 - (void)themeChanged:(UISwitch *)toggle

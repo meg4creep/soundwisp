@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+#import "OblakoLocalization.h"
 #import "OblakoOffline.h"
 #import "OblakoPlaylists.h"
 #import "OblakoDownload.h"
@@ -37,14 +38,17 @@ NSURL *OblakoOfflineTrackURL(NSDictionary *entry)
 @implementation OblakoOfflineController {
     NSArray *_tracks;
     NSOperation *_download;
-    NSString *_transferText;
+    NSString *_transferStatus;
+    NSError *_transferError;
+    unsigned long long _transferBytes, _transferTotal;
+    BOOL _hasProgress;
 }
 @synthesize playerDelegate = _playerDelegate;
 
 - (void)viewDidLoad
 {
     [super viewDidLoad];
-    self.title = @"Офлайн";
+    self.title = OblakoL(@"offline");
     self.navigationItem.leftBarButtonItem = [[[UIBarButtonItem alloc]
         initWithBarButtonSystemItem:UIBarButtonSystemItemRefresh target:self action:@selector(reloadFiles)] autorelease];
     OblakoStyleTable(self.tableView);
@@ -55,7 +59,9 @@ NSURL *OblakoOfflineTrackURL(NSDictionary *entry)
 {
     [super viewWillAppear:animated];
     OblakoStyleTable(self.tableView);
-    [self updateTransferText];
+    self.title = OblakoL(@"offline");
+    [self updateDownloadControls];
+    OblakoStyleNavigation(self.navigationController);
     [self reloadFiles];
 }
 
@@ -67,7 +73,7 @@ NSURL *OblakoOfflineTrackURL(NSDictionary *entry)
         if (!IsAudioFilename(name))
             continue;
         NSDictionary *entry = [NSDictionary dictionaryWithObjectsAndKeys:name, @"offlineFile",
-            [name stringByDeletingPathExtension], @"title", @"Локальный файл", @"artist", nil];
+            [name stringByDeletingPathExtension], @"title", nil];
         if (OblakoOfflineTrackURL(entry))
             [tracks addObject:entry];
     }
@@ -79,7 +85,7 @@ NSURL *OblakoOfflineTrackURL(NSDictionary *entry)
     guide.textAlignment = UITextAlignmentCenter;
     guide.font = [UIFont systemFontOfSize:13];
     guide.numberOfLines = 0;
-    guide.text = @"Скачайте файл по прямой HTTPS-ссылке\nили перенесите его через «Общие файлы».\nПоддерживаются MP3, M4A, AAC, WAV и AIFF.";
+    guide.text = OblakoL(@"offline-guide");
     self.tableView.tableFooterView = guide;
     [self.tableView reloadData];
 }
@@ -89,17 +95,18 @@ NSURL *OblakoOfflineTrackURL(NSDictionary *entry)
     if (![self isViewLoaded])
         return;
     self.navigationItem.rightBarButtonItem = [[[UIBarButtonItem alloc]
-        initWithTitle:_download ? @"Отменить" : @"Скачать"
+        initWithTitle:_download ? OblakoL(@"cancel") : OblakoL(@"download")
         style:UIBarButtonItemStyleBordered target:self
         action:_download ? @selector(cancelDownload) : @selector(askForLink)] autorelease];
     [self updateTransferText];
 }
 
-- (void)setTransferText:(NSString *)message
+- (void)setTransferStatus:(NSString *)status error:(NSError *)error
 {
-    NSString *copy = [message copy];
-    [_transferText release];
-    _transferText = copy;
+    _transferStatus = status;
+    [_transferError release];
+    _transferError = [error retain];
+    _hasProgress = NO;
     [self updateTransferText];
 }
 
@@ -107,7 +114,12 @@ NSURL *OblakoOfflineTrackURL(NSDictionary *entry)
 {
     if (![self isViewLoaded])
         return;
-    if (![_transferText length]) {
+    NSString *message = OblakoErrorText(_transferError) ?: OblakoL(_transferStatus);
+    if (_hasProgress)
+        message = _transferTotal ?
+            [NSString stringWithFormat:OblakoL(@"download-progress-percent"), MIN(100ULL, _transferBytes * 100 / _transferTotal)] :
+            [NSString stringWithFormat:OblakoL(@"download-progress-mb"), (double)_transferBytes / (1024 * 1024)];
+    if (![message length]) {
         self.tableView.tableHeaderView = nil;
         return;
     }
@@ -121,16 +133,16 @@ NSURL *OblakoOfflineTrackURL(NSDictionary *entry)
     }
     label.backgroundColor = OblakoSurfaceColor();
     label.textColor = OblakoTextColor();
-    label.text = _transferText;
+    label.text = message;
 }
 
 - (void)askForLink
 {
     if (_download)
         return;
-    UIAlertView *dialog = [[[UIAlertView alloc] initWithTitle:@"Скачать аудиофайл"
-        message:@"Вставьте прямую ссылку на файл, который автор разрешил скачать."
-        delegate:self cancelButtonTitle:@"Отмена" otherButtonTitles:@"Скачать", nil] autorelease];
+    UIAlertView *dialog = [[[UIAlertView alloc] initWithTitle:OblakoL(@"download-audio")
+        message:OblakoL(@"download-prompt")
+        delegate:self cancelButtonTitle:OblakoL(@"cancel-dialog") otherButtonTitles:OblakoL(@"download"), nil] autorelease];
     dialog.alertViewStyle = UIAlertViewStylePlainTextInput;
     UITextField *input = [dialog textFieldAtIndex:0];
     input.placeholder = @"https://…";
@@ -147,28 +159,29 @@ NSURL *OblakoOfflineTrackURL(NSDictionary *entry)
     NSString *address = [[dialog textFieldAtIndex:0].text
         stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
     NSURL *url = [address length] <= 8192 ? [NSURL URLWithString:address] : nil;
-    NSString *error = OblakoDownloadLinkError(url);
+    NSError *error = OblakoDownloadLinkError(url);
     if (error) {
-        [self setTransferText:error];
+        [self setTransferStatus:nil error:error];
         return;
     }
     _download = [OblakoDownloadAudio(url, Documents(), ^(NSOperation *operation, unsigned long long bytes, unsigned long long total) {
         if (operation != _download)
             return;
-        NSString *status = total ? [NSString stringWithFormat:@"Загрузка · %llu%%", MIN(100ULL, bytes * 100 / total)] :
-            [NSString stringWithFormat:@"Загрузка · %.1f МБ", (double)bytes / (1024 * 1024)];
-        [self setTransferText:status];
-    }, ^(NSOperation *operation, NSString *failure) {
+        _transferBytes = bytes;
+        _transferTotal = total;
+        _hasProgress = YES;
+        [self updateTransferText];
+    }, ^(NSOperation *operation, NSError *failure) {
         if (operation != _download)
             return;
         [_download release];
         _download = nil;
-        [self setTransferText:failure ? failure : @"Файл добавлен в «Офлайн»."];
+        [self setTransferStatus:failure ? nil : @"download-complete" error:failure];
         [self updateDownloadControls];
         if ([self isViewLoaded])
             [self reloadFiles];
     }) retain];
-    [self setTransferText:@"Подключаемся…"];
+    [self setTransferStatus:@"connecting" error:nil];
     [self updateDownloadControls];
 }
 
@@ -177,7 +190,7 @@ NSURL *OblakoOfflineTrackURL(NSDictionary *entry)
     [_download cancel];
     [_download release];
     _download = nil;
-    [self setTransferText:@"Загрузка отменена."];
+    [self setTransferStatus:@"download-cancelled" error:nil];
     [self updateDownloadControls];
 }
 
@@ -205,9 +218,9 @@ NSURL *OblakoOfflineTrackURL(NSDictionary *entry)
 {
     [table deselectRowAtIndexPath:index animated:YES];
     if (![self.playerDelegate openOblakoPlaylist:_tracks atIndex:(NSUInteger)index.row]) {
-        UIAlertView *notice = [[[UIAlertView alloc] initWithTitle:@"Файл недоступен"
-            message:@"Проверьте, остался ли файл в «Общих файлах»." delegate:nil
-            cancelButtonTitle:@"Закрыть" otherButtonTitles:nil] autorelease];
+        UIAlertView *notice = [[[UIAlertView alloc] initWithTitle:OblakoL(@"file-unavailable")
+            message:OblakoL(@"check-file-sharing") delegate:nil
+            cancelButtonTitle:OblakoL(@"close") otherButtonTitles:nil] autorelease];
         [notice show];
     }
 }
@@ -216,7 +229,7 @@ NSURL *OblakoOfflineTrackURL(NSDictionary *entry)
 {
     [_download cancel];
     [_download release];
-    [_transferText release];
+    [_transferError release];
     [_tracks release];
     [super dealloc];
 }

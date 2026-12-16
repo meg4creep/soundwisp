@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+#import "OblakoLocalization.h"
 #import "OblakoNetwork.h"
 #import "OblakoPlaylists.h"
 #import "OblakoPreferences.h"
@@ -58,7 +59,7 @@ static NSString *DeviceSummary(void)
     size_t size = sizeof(hardware) - 1;
     sysctlbyname("hw.machine", hardware, &size, NULL, 0);
     NSDictionary *bundle = [[NSBundle mainBundle] infoDictionary];
-    return [NSString stringWithFormat:@"soundwisp %@ (%@) · armv7\niOS %@ · %s · ОЗУ %llu МБ",
+    return [NSString stringWithFormat:OblakoL(@"diagnostics-device"),
         [bundle objectForKey:@"CFBundleShortVersionString"], [bundle objectForKey:@"CFBundleVersion"],
         [[UIDevice currentDevice] systemVersion], hardware,
         [[NSProcessInfo processInfo] physicalMemory] / (1024ULL * 1024ULL)];
@@ -77,7 +78,7 @@ void OblakoLogMemory(NSString *stage)
     task_basic_info_data_t info;
     mach_msg_type_number_t count = TASK_BASIC_INFO_COUNT;
     if (task_info(mach_task_self(), TASK_BASIC_INFO, (task_info_t)&info, &count) == KERN_SUCCESS)
-        OblakoNetworkLog([NSString stringWithFormat:@"Память · %@ · RSS %.1f МБ", stage,
+        OblakoNetworkLog([NSString stringWithFormat:OblakoL(@"log-memory"), stage,
             (double)info.resident_size / (1024.0 * 1024.0)]);
 }
 
@@ -139,7 +140,7 @@ static NSString *LogHost(const char *hostname)
     for (NSString *domain in [NSArray arrayWithObjects:@"soundcloud.com", @"sndcdn.com", @"soundcloud.cloud", nil])
         if ([host isEqualToString:domain] || [host hasSuffix:[@"." stringByAppendingString:domain]])
             return host;
-    return host ? @"внешний сервер" : @"адрес не определён";
+    return host ? OblakoL(@"log-external-host") : OblakoL(@"log-missing-host");
 }
 
 void oblako_web_http(const char *host, int status, int error)
@@ -147,7 +148,7 @@ void oblako_web_http(const char *host, int status, int error)
     @autoreleasepool {
         if (![[NSUserDefaults standardUserDefaults] boolForKey:LoggingKey])
             return;
-        OblakoNetworkLog([NSString stringWithFormat:@"WebKit · %@ · HTTP %d · ошибка %d",
+        OblakoNetworkLog([NSString stringWithFormat:OblakoL(@"log-webkit"),
             LogHost(host), status, error]);
     }
 }
@@ -157,8 +158,8 @@ void oblako_stream_transfer(const char *host, int kind, long status, int curlCod
     @autoreleasepool {
         if (![[NSUserDefaults standardUserDefaults] boolForKey:LoggingKey])
             return;
-        NSString *stage = kind == 2 ? @"конвертация HLS" : (kind == 1 ? @"плейлист HLS" : @"медиазапрос");
-        OblakoNetworkLog([NSString stringWithFormat:@"Прокси · %@ · %@ · HTTP %ld · код %d · TLS %ld",
+        NSString *stage = kind == 2 ? OblakoL(@"log-hls-conversion") : (kind == 1 ? OblakoL(@"log-hls-playlist") : OblakoL(@"log-media-request"));
+        OblakoNetworkLog([NSString stringWithFormat:OblakoL(@"log-proxy"),
             LogHost(host), stage, status, curlCode, tlsResult]);
     }
 }
@@ -227,7 +228,7 @@ static NSOperation *RequestPublicData(NSString *endpoint, NSString *label, BOOL 
             curl_easy_cleanup(handle);
         }
         NSData *result = code == CURLE_OK && status == 200 ? response.data : nil;
-        NSString *event = [NSString stringWithFormat:@"%@ · %@ · curl %d · HTTP %ld · TLS %ld · DNS %.0f / TCP %.0f / TLS %.0f / ответ %.0f мс · %.1f с",
+        NSString *event = [NSString stringWithFormat:OblakoL(@"log-request"),
             label, LogHost([[[NSURL URLWithString:endpoint] host] UTF8String]), (int)code, status, tls, dns * 1000, connect * 1000, handshake * 1000, firstByte * 1000,
             [NSDate timeIntervalSinceReferenceDate] - started];
         [[NSOperationQueue mainQueue] addOperationWithBlock:^{
@@ -261,7 +262,7 @@ static NSOperation *FetchArtwork(NSURL *url, PublicRequestType type, NSUInteger 
         completion(nil);
         return nil;
     }
-    return RequestPublicData([url absoluteString], type == PublicThumbnails ? @"Миниатюра" : @"Обложка",
+    return RequestPublicData([url absoluteString], type == PublicThumbnails ? OblakoL(@"log-thumbnail") : OblakoL(@"log-artwork"),
         NO, limit, type, completion);
 }
 
@@ -300,7 +301,7 @@ void OblakoFetchCommentPage(NSURL *track, void (^completion)(NSData *data))
         return;
     }
     NSString *endpoint = [@"https://m.soundcloud.com" stringByAppendingFormat:@"%@/comments", [track path]];
-    RequestPublicData(endpoint, @"Комментарии · публичный HTML", NO, 512 * 1024, PublicDetails, completion);
+    RequestPublicData(endpoint, OblakoL(@"log-comments-request"), NO, 512 * 1024, PublicDetails, completion);
 }
 
 static NSData *TestTone(void)
@@ -339,7 +340,7 @@ static NSData *TestTone(void)
     CGFloat width = root.bounds.size.width;
     CGFloat height = root.bounds.size.height;
     UISegmentedControl *tools = [[[UISegmentedControl alloc] initWithItems:
-        [NSArray arrayWithObjects:@"Сеть", @"Звук", @"Трек", nil]] autorelease];
+        [NSArray arrayWithObjects:OblakoL(@"network"), OblakoL(@"sound"), OblakoL(@"track"), nil]] autorelease];
     _tools = tools;
     tools.frame = CGRectMake(8, 8, width - 16, 32);
     tools.autoresizingMask = UIViewAutoresizingFlexibleWidth;
@@ -355,13 +356,13 @@ static NSData *TestTone(void)
     UIButton *copy = [UIButton buttonWithType:UIButtonTypeRoundedRect];
     copy.frame = CGRectMake(8, 46, (width - 24) / 2, 34);
     copy.autoresizingMask = UIViewAutoresizingFlexibleWidth;
-    [copy setTitle:@"Скопировать журнал" forState:UIControlStateNormal];
+    [copy setTitle:OblakoL(@"copy-log") forState:UIControlStateNormal];
     [copy addTarget:self action:@selector(copyLog) forControlEvents:UIControlEventTouchUpInside];
     [root addSubview:copy];
     UIButton *clear = [UIButton buttonWithType:UIButtonTypeRoundedRect];
     clear.frame = CGRectMake(width / 2 + 4, 46, (width - 24) / 2, 34);
     clear.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleLeftMargin;
-    [clear setTitle:@"Очистить журнал" forState:UIControlStateNormal];
+    [clear setTitle:OblakoL(@"clear-log") forState:UIControlStateNormal];
     [clear addTarget:self action:@selector(clearLog) forControlEvents:UIControlEventTouchUpInside];
     [root addSubview:clear];
     [root bringSubviewToFront:_checking];
@@ -379,9 +380,9 @@ static NSData *TestTone(void)
 - (void)viewDidLoad
 {
     [super viewDidLoad];
-    self.title = @"Диагностика";
+    self.title = OblakoL(@"diagnostics");
     UISwitch *enabled = [[[UISwitch alloc] init] autorelease];
-    enabled.accessibilityLabel = @"Сетевое логирование";
+    enabled.accessibilityLabel = OblakoL(@"network-logging");
     enabled.on = [[NSUserDefaults standardUserDefaults] boolForKey:LoggingKey];
     [enabled addTarget:self action:@selector(setLogging:) forControlEvents:UIControlEventValueChanged];
     UIBarButtonItem *toggle = [[[UIBarButtonItem alloc] initWithCustomView:enabled] autorelease];
@@ -424,12 +425,12 @@ static NSData *TestTone(void)
         if (_checking.isAnimating)
             break;
         [_checking startAnimating];
-        OblakoLogMemory(@"стенд: начало проверки");
-        ProbeURL(@"https://soundcloud.com/", @"Проверка сайта", YES, nil);
-        ProbeURL(@"https://w.soundcloud.com/player/", @"Проверка хоста виджета", YES, nil);
+        OblakoLogMemory(OblakoL(@"log-diagnostics-start"));
+        ProbeURL(@"https://soundcloud.com/", OblakoL(@"log-site-check"), YES, nil);
+        ProbeURL(@"https://w.soundcloud.com/player/", OblakoL(@"log-widget-check"), YES, nil);
         OblakoFetchEmbed(@"https%3A%2F%2Fsoundcloud.com%2Fforss%2Fflickermood", ^(NSData *data) {
             id json = data ? [NSJSONSerialization JSONObjectWithData:data options:0 error:NULL] : nil;
-            OblakoNetworkLog([json isKindOfClass:[NSDictionary class]] ? @"oEmbed · JSON получен" : @"oEmbed · JSON недоступен");
+            OblakoNetworkLog([json isKindOfClass:[NSDictionary class]] ? OblakoL(@"log-oembed-received") : OblakoL(@"log-oembed-unavailable"));
             [_checking stopAnimating];
         });
         break;
@@ -461,20 +462,20 @@ static NSData *TestTone(void)
     _tone = [[AVAudioPlayer alloc] initWithData:TestTone() error:&error];
     _tone.delegate = self;
     BOOL started = [_tone play];
-    OblakoNetworkLog([NSString stringWithFormat:@"Локальный звук · %@ · код %ld",
-        started ? @"тон запущен" : @"звук не запустился", (long)[error code]]);
+    OblakoNetworkLog([NSString stringWithFormat:OblakoL(@"log-local-sound"),
+        started ? OblakoL(@"log-tone-started") : OblakoL(@"log-tone-start-failed"), (long)[error code]]);
 }
 
 - (void)audioPlayerDidFinishPlaying:(AVAudioPlayer *)player successfully:(BOOL)success
 {
     if (player == _tone)
-        OblakoNetworkLog(success ? @"Локальный звук · тон доиграл" : @"Локальный звук · воспроизведение прервано");
+        OblakoNetworkLog(success ? OblakoL(@"log-tone-finished") : OblakoL(@"log-tone-interrupted"));
 }
 
 - (void)audioPlayerDecodeErrorDidOccur:(AVAudioPlayer *)player error:(NSError *)error
 {
     if (player == _tone)
-        OblakoNetworkLog([NSString stringWithFormat:@"Локальный звук · ошибка декодирования %ld", (long)[error code]]);
+        OblakoNetworkLog([NSString stringWithFormat:OblakoL(@"log-tone-decode-error"), (long)[error code]]);
 }
 
 - (void)logDidChange:(NSNotification *)notification
@@ -498,7 +499,7 @@ static NSData *TestTone(void)
     LoadLog();
     NSString *entries = [NetworkEvents componentsJoinedByString:@"\n"];
     _log.text = [NSString stringWithFormat:@"%@\n\n%@", DeviceSummary(), [entries length] ? entries :
-        @"Нажмите «Сеть», «Звук» или «Трек». Для записи обычных действий включите переключатель вверху."];
+        OblakoL(@"diagnostics-guide")];
 }
 
 - (void)setLogging:(UISwitch *)sender
@@ -512,8 +513,8 @@ static NSData *TestTone(void)
     LoadLog();
     [UIPasteboard generalPasteboard].string = [NSString stringWithFormat:@"%@\n\n%@",
         DeviceSummary(), [NetworkEvents componentsJoinedByString:@"\n"]];
-    UIAlertView *notice = [[[UIAlertView alloc] initWithTitle:@"Журнал скопирован"
-        message:nil delegate:nil cancelButtonTitle:@"ОК" otherButtonTitles:nil] autorelease];
+    UIAlertView *notice = [[[UIAlertView alloc] initWithTitle:OblakoL(@"log-copied")
+        message:nil delegate:nil cancelButtonTitle:OblakoL(@"ok") otherButtonTitles:nil] autorelease];
     [notice show];
 }
 

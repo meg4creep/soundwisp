@@ -15,13 +15,14 @@ ROOT = Path(__file__).resolve().parent
 UPSTREAM = "https://github.com/sqmrak/yozora.git"
 REVISION = "825c5c38d7e7fb757572d46473cc55f898388f32"
 STAGE = ROOT / "build" / "yozora"
-VERSION = "1.1.0"
+VERSION = "1.2.0"
 PRERELEASE = ""
 VERSION_PARTS = tuple(int(part) for part in VERSION.split("."))
 VERSION_PREFIX = "v." if VERSION_PARTS[0] >= 1 or (VERSION_PARTS[:2] == (0, 5) and VERSION_PARTS >= (0, 5, 10)) else ""
 RELEASE = f"{VERSION_PREFIX}{VERSION}" + (f"-{PRERELEASE}" if PRERELEASE else "")
 IPA = f"soundwisp-{RELEASE}-armv7.ipa"
 APP_SOURCES = tuple(sorted((ROOT / "App").glob("Oblako*.[hmc]")))
+LOCALIZATIONS = ("en", "ru")
 
 
 def run(*args, cwd=None, capture=False):
@@ -210,6 +211,8 @@ namespace WebCore {''')
     for key in ("CFBundleIcons", "CFBundleIcons~ipad"):
         if key in plist:
             plist[key].pop("CFBundleAlternateIcons", None)
+    plist["CFBundleDevelopmentRegion"] = "ru"
+    plist["CFBundleLocalizations"] = list(LOCALIZATIONS)
     plist["UIRequiredDeviceCapabilities"] = ["armv7"]
     plist["UIBackgroundModes"] = ["audio"]
     plist["UIFileSharingEnabled"] = True
@@ -219,6 +222,12 @@ namespace WebCore {''')
         write(f"app/icons/{icon.name}", icon.read_bytes())
     for path in APP_SOURCES:
         write(f"app/{path.name}", path.read_bytes())
+
+    for language in LOCALIZATIONS:
+        strings = Path(f"{language}.lproj/Localizable.strings")
+        (STAGE / "app" / strings.parent).mkdir(exist_ok=True)
+        # UTF-16 with BOM is supported by Foundation on legacy iOS.
+        write(f"app/{strings}", (ROOT / "Assets" / strings).read_text(encoding="utf-8").encode("utf-16"))
 
     write("tools/oblako.entitlements", plistlib.dumps({"dynamic-codesigning": True}))
     write("app/Oblako-NOTICE.txt", (ROOT / "NOTICE").read_bytes())
@@ -317,6 +326,9 @@ from = "app/Oblako-NOTICE.txt"
 to = "NOTICE.txt"
 
 '''
+    for language in LOCALIZATIONS:
+        strings = f"{language}.lproj/Localizable.strings"
+        ipa += f'[[ipa.ipa-armv7.file]]\nfrom = "app/{strings}"\nto = "{strings}"\n\n'
     for entry in parts[1:]:
         match = re.search(r'^to = "([^"]+)"', entry, flags=re.MULTILINE)
         if not match:

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+#import "OblakoLocalization.h"
 #import <CoreFoundation/CoreFoundation.h>
 #import <QuartzCore/QuartzCore.h>
 #include <math.h>
@@ -79,7 +80,7 @@ NSString *OblakoArtistForTrack(NSDictionary *entry)
     id address = [entry objectForKey:@"url"];
     NSURL *url = [address isKindOfClass:[NSString class]] ?
         OblakoPublicTrackURL([NSURL URLWithString:address]) : nil;
-    return url ? [[[url path] pathComponents] objectAtIndex:1] : @"Исполнитель неизвестен";
+    return url ? [[[url path] pathComponents] objectAtIndex:1] : OblakoL(@"unknown-artist");
 }
 
 static NSString *EmbedText(id value, NSUInteger limit)
@@ -156,7 +157,7 @@ NSOperation *OblakoFetchTrackMetadata(NSURL *url,
 
 static NSString *CategoryTitle(OblakoSearchCategory category)
 {
-    return [@[@"Все", @"Треки", @"Профили", @"Плейлисты"] objectAtIndex:category];
+    return [@[OblakoL(@"all"), OblakoL(@"tracks"), OblakoL(@"profiles"), OblakoL(@"playlists")] objectAtIndex:category];
 }
 
 @interface SCCollectionController : UITableViewController
@@ -170,7 +171,7 @@ static NSString *CategoryTitle(OblakoSearchCategory category)
     id<OblakoLibraryDelegate> _browserDelegate;
     NSMutableArray *_tracks;
     NSOperation *_request;
-    NSString *_error;
+    NSError *_error;
     NSUInteger _offset;
     BOOL _hasMore;
 }
@@ -211,7 +212,7 @@ static NSString *CategoryTitle(OblakoSearchCategory category)
     table.contentOffset = CGPointMake(offset.x, MIN(bottom, MAX(top, offset.y)));
 }
 
-- (void)finishRequestWithError:(NSString *)error
+- (void)finishRequestWithError:(NSError *)error
 {
     [_request release];
     _request = nil;
@@ -223,7 +224,7 @@ static NSString *CategoryTitle(OblakoSearchCategory category)
 - (void)loadTracks
 {
     if (!_tracks) {
-        _request = [OblakoCollectionTracks(_url, _category, ^(NSOperation *operation, NSArray *entries, NSString *error) {
+        _request = [OblakoCollectionTracks(_url, _category, ^(NSOperation *operation, NSArray *entries, NSError *error) {
             if (operation != _request)
                 return;
             if (!error) {
@@ -234,7 +235,7 @@ static NSString *CategoryTitle(OblakoSearchCategory category)
         }) retain];
     } else {
         _request = [OblakoCollectionMore(_url, _category, _offset, _tracks,
-            ^(NSOperation *operation, NSArray *entries, NSUInteger offset, BOOL hasMore, NSString *error) {
+            ^(NSOperation *operation, NSArray *entries, NSUInteger offset, BOOL hasMore, NSError *error) {
                 if (operation != _request)
                     return;
                 [_tracks addObjectsFromArray:entries];
@@ -245,7 +246,7 @@ static NSString *CategoryTitle(OblakoSearchCategory category)
     }
     if (!_request) {
         _hasMore = NO;
-        [self finishRequestWithError:_tracks ? nil : @"Публичная ссылка недоступна."];
+        [self finishRequestWithError:_tracks ? nil : OblakoError(@"public-link-unavailable", 0)];
     }
     [self reloadTracks];
 }
@@ -275,9 +276,9 @@ static NSString *CategoryTitle(OblakoSearchCategory category)
         cell.accessoryView = nil;
         cell.selectionStyle = actionable ? UITableViewCellSelectionStyleGray : UITableViewCellSelectionStyleNone;
         cell.textLabel.textColor = actionable ? OblakoAccentColor() : OblakoSecondaryTextColor();
-        cell.textLabel.text = _request ? @"Загружаем треки…" :
-            (_error ? @"Повторить" : (_hasMore ? @"Ещё" : @"Нет публичных треков"));
-        cell.detailTextLabel.text = _request ? nil : _error;
+        cell.textLabel.text = _request ? OblakoL(@"loading-tracks") :
+            (_error ? OblakoL(@"retry") : (_hasMore ? OblakoL(@"more") : OblakoL(@"no-public-tracks")));
+        cell.detailTextLabel.text = _request ? nil : OblakoErrorText(_error);
         if (actionable)
             cell.accessibilityTraits |= UIAccessibilityTraitButton;
     }
@@ -322,9 +323,9 @@ static NSString *CategoryTitle(OblakoSearchCategory category)
     OblakoSearchCategory _category;
     NSArray *_results[OblakoSearchCategoryCount];
     NSOperation *_searches[OblakoSearchCategoryCount];
-    NSString *_errors[OblakoSearchCategoryCount];
+    NSError *_errors[OblakoSearchCategoryCount];
     NSOperation *_moreSearches[OblakoSearchCategoryCount];
-    NSString *_moreErrors[OblakoSearchCategoryCount];
+    NSError *_moreErrors[OblakoSearchCategoryCount];
     NSUInteger _offsets[OblakoSearchCategoryCount];
     BOOL _exhausted[OblakoSearchCategoryCount];
     NSString *_encodedQuery, *_submittedQuery;
@@ -344,7 +345,7 @@ static NSString *CategoryTitle(OblakoSearchCategory category)
     [super viewDidLoad];
     self.title = @"soundwisp";
     OblakoStyleTable(self.tableView);
-    self.navigationItem.rightBarButtonItem = [[[UIBarButtonItem alloc] initWithTitle:@"Настройки"
+    self.navigationItem.rightBarButtonItem = [[[UIBarButtonItem alloc] initWithTitle:OblakoL(@"settings")
         style:UIBarButtonItemStyleBordered target:self action:@selector(openSettings)] autorelease];
     _activity = [[[UIActivityIndicatorView alloc]
         initWithActivityIndicatorStyle:UIActivityIndicatorViewStyleWhite] autorelease];
@@ -360,7 +361,6 @@ static NSString *CategoryTitle(OblakoSearchCategory category)
     header.backgroundColor = OblakoBackgroundColor();
     _query = [[[UISearchBar alloc] initWithFrame:CGRectMake(0, 0, width, 44)] autorelease];
     _query.autoresizingMask = UIViewAutoresizingFlexibleWidth;
-    _query.placeholder = @"Трек, исполнитель или ссылка";
     _query.text = _submittedQuery;
     _query.autocorrectionType = UITextAutocorrectionTypeNo;
     _query.autocapitalizationType = UITextAutocapitalizationTypeNone;
@@ -373,7 +373,6 @@ static NSString *CategoryTitle(OblakoSearchCategory category)
     _filters.segmentedControlStyle = UISegmentedControlStyleBar;
     [_filters setTitleTextAttributes:@{UITextAttributeFont: [UIFont boldSystemFontOfSize:12]}
         forState:UIControlStateNormal];
-    _filters.accessibilityLabel = @"Категория поиска";
     _filters.selectedSegmentIndex = _category;
     [_filters addTarget:self action:@selector(changeFilter) forControlEvents:UIControlEventValueChanged];
     [header addSubview:_filters];
@@ -385,6 +384,11 @@ static NSString *CategoryTitle(OblakoSearchCategory category)
 {
     [super viewWillAppear:animated];
     OblakoStyleTable(self.tableView);
+    self.navigationItem.rightBarButtonItem.title = OblakoL(@"settings");
+    _query.placeholder = OblakoL(@"search-placeholder");
+    _filters.accessibilityLabel = OblakoL(@"search-category");
+    for (NSInteger i = 0; i < OblakoSearchCategoryCount; ++i)
+        [_filters setTitle:CategoryTitle((OblakoSearchCategory)i) forSegmentAtIndex:i];
     BOOL light = OblakoLightTheme();
     self.tableView.tableHeaderView.backgroundColor = OblakoBackgroundColor();
     _query.barStyle = light ? UIBarStyleDefault : UIBarStyleBlack;
@@ -416,7 +420,7 @@ static NSString *CategoryTitle(OblakoSearchCategory category)
         return;
     BOOL loading = NO, loadingMore = NO;
     NSUInteger count = 0;
-    NSString *error = nil;
+    NSError *error = nil;
     for (NSInteger section = 0; section < [self numberOfSectionsInTableView:self.tableView]; section++) {
         OblakoSearchCategory category = [self categoryForSection:section];
         loading |= _searches[category] != nil;
@@ -429,13 +433,13 @@ static NSString *CategoryTitle(OblakoSearchCategory category)
         [_activity startAnimating];
     else
         [_activity stopAnimating];
-    NSString *message = _status;
+    NSString *message = OblakoL(_status);
     if (loading)
-        message = @"Ищем в SoundCloud…";
+        message = OblakoL(@"searching");
     else if (error)
-        message = count ? @"Часть результатов недоступна." : error;
+        message = count ? OblakoL(@"partial-results") : OblakoErrorText(error);
     else if (!count && !message)
-        message = _encodedQuery ? @"Ничего не найдено." : @"Введите запрос или ссылку на трек";
+        message = _encodedQuery ? OblakoL(@"no-results") : OblakoL(@"search-idle");
     UILabel *label = [[[UILabel alloc] initWithFrame:CGRectMake(0, 0, self.tableView.bounds.size.width, 72)] autorelease];
     label.backgroundColor = OblakoBackgroundColor();
     label.textColor = OblakoSecondaryTextColor();
@@ -471,7 +475,7 @@ static NSString *CategoryTitle(OblakoSearchCategory category)
         return;
     [_errors[category] release];
     _errors[category] = nil;
-    _searches[category] = [OblakoSearchResults(_encodedQuery, category, ^(NSOperation *operation, NSArray *entries, NSString *error) {
+    _searches[category] = [OblakoSearchResults(_encodedQuery, category, ^(NSOperation *operation, NSArray *entries, NSError *error) {
         if (operation != _searches[category])
             return;
         [_searches[category] release];
@@ -491,7 +495,7 @@ static NSString *CategoryTitle(OblakoSearchCategory category)
     [_moreErrors[category] release];
     _moreErrors[category] = nil;
     _moreSearches[category] = [OblakoSearchMore(_encodedQuery, category, _offsets[category], _results[category],
-        ^(NSOperation *operation, NSArray *entries, NSUInteger nextOffset, BOOL hasMore, NSString *error) {
+        ^(NSOperation *operation, NSArray *entries, NSUInteger nextOffset, BOOL hasMore, NSError *error) {
             if (operation != _moreSearches[category])
                 return;
             [_moreSearches[category] release];
@@ -582,13 +586,13 @@ static NSString *CategoryTitle(OblakoSearchCategory category)
         return;
     }
     if ([candidate rangeOfString:@"://"].location != NSNotFound) {
-        _status = @"Нужна публичная ссылка на отдельный трек SoundCloud.";
+        _status = @"public-track-required";
         [self reloadRows];
         return;
     }
     NSString *escaped = EscapeQuery(query);
     if (![escaped length] || [escaped length] > 3500) {
-        _status = @"Сократите запрос и повторите поиск.";
+        _status = @"query-too-long";
         [self reloadRows];
         return;
     }
@@ -647,8 +651,8 @@ static NSString *CategoryTitle(OblakoSearchCategory category)
         action.textLabel.textColor = OblakoAccentColor();
         BOOL loading = _moreSearches[category] != nil;
         action.selectionStyle = loading ? UITableViewCellSelectionStyleNone : UITableViewCellSelectionStyleGray;
-        action.textLabel.text = loading ? @"Загружаем…" : @"Ещё";
-        action.detailTextLabel.text = _moreErrors[category];
+        action.textLabel.text = loading ? OblakoL(@"loading") : OblakoL(@"more");
+        action.detailTextLabel.text = OblakoErrorText(_moreErrors[category]);
         action.accessibilityHint = CategoryTitle(category);
         return action;
     }
@@ -661,7 +665,7 @@ static NSString *CategoryTitle(OblakoSearchCategory category)
     BOOL track = [self categoryForSection:index.section] == OblakoSearchTracks;
     NSString *detail = track ? OblakoArtistForTrack(entry) : [entry objectForKey:@"subtitle"];
     cell.detailTextLabel.text = [detail length] ? detail : (track ? nil : @"SoundCloud");
-    cell.accessibilityHint = track ? nil : @"Открывает список треков";
+    cell.accessibilityHint = track ? nil : OblakoL(@"opens-track-list");
     cell.artworkKey = [entry objectForKey:@"artwork"];
     cell.cover.image = cell.artworkKey ? [_thumbnails objectForKey:cell.artworkKey] : nil;
     return cell;
@@ -807,6 +811,13 @@ static UIImage *TabIcon(NSUInteger item, UIColor *color)
     return icon;
 }
 
+void OblakoLocalizeTabs(UITabBarController *tabs)
+{
+    NSArray *keys = @[@"search", @"playlists", @"player", @"offline"];
+    for (UIViewController *controller in tabs.viewControllers)
+        controller.tabBarItem.title = OblakoL([keys objectAtIndex:controller.tabBarItem.tag]);
+}
+
 void OblakoStyleTabs(UITabBarController *tabs)
 {
     BOOL light = OblakoLightTheme();
@@ -834,15 +845,16 @@ UITabBarController *OblakoTabs(id<OblakoLibraryDelegate> delegate, UIViewControl
     UINavigationController *search = [[[UINavigationController alloc] initWithRootViewController:root] autorelease];
     UINavigationController *playlists = [[[UINavigationController alloc]
         initWithRootViewController:OblakoPlaylists(delegate)] autorelease];
-    search.tabBarItem = [[[UITabBarItem alloc] initWithTitle:@"Поиск" image:nil tag:0] autorelease];
-    playlists.tabBarItem = [[[UITabBarItem alloc] initWithTitle:@"Плейлисты" image:nil tag:1] autorelease];
+    search.tabBarItem = [[[UITabBarItem alloc] initWithTitle:nil image:nil tag:0] autorelease];
+    playlists.tabBarItem = [[[UITabBarItem alloc] initWithTitle:nil image:nil tag:1] autorelease];
     UINavigationController *nowPlaying = [[[UINavigationController alloc] initWithRootViewController:player] autorelease];
-    nowPlaying.tabBarItem = [[[UITabBarItem alloc] initWithTitle:@"Плеер" image:nil tag:2] autorelease];
+    nowPlaying.tabBarItem = [[[UITabBarItem alloc] initWithTitle:nil image:nil tag:2] autorelease];
     UINavigationController *offline = [[[UINavigationController alloc]
         initWithRootViewController:OblakoOfflineLibrary(delegate)] autorelease];
-    offline.tabBarItem = [[[UITabBarItem alloc] initWithTitle:@"Офлайн" image:nil tag:3] autorelease];
+    offline.tabBarItem = [[[UITabBarItem alloc] initWithTitle:nil image:nil tag:3] autorelease];
     UITabBarController *tabs = [[[UITabBarController alloc] init] autorelease];
     tabs.viewControllers = [NSArray arrayWithObjects:search, playlists, offline, nowPlaying, nil];
+    OblakoLocalizeTabs(tabs);
     OblakoStyleTabs(tabs);
     return tabs;
 }

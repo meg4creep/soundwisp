@@ -6,6 +6,7 @@
 @end
 
 UITabBarController *OblakoTabs(id<OblakoLibraryDelegate> delegate, UIViewController *player);
+void OblakoLocalizeTabs(UITabBarController *tabs);
 void OblakoStyleTabs(UITabBarController *tabs);
 NSURL *OblakoPublicTrackURL(NSURL *url);
 NSURL *OblakoPlayerURL(NSURL *url);

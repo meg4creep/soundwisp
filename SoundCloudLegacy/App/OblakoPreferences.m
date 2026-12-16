@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+#import "OblakoLocalization.h"
 #import "OblakoPreferences.h"
 
 NSString *const OblakoAppearanceChanged = @"soundwisp.appearanceChanged";
@@ -32,8 +33,8 @@ void OblakoSetPreferredAudioMode(OblakoAudioMode mode)
 NSString *OblakoAudioModeTitle(OblakoAudioMode mode)
 {
     switch (mode) {
-    case OblakoAudioSpeed: return @"Скорость";
-    case OblakoAudioQuality: return @"Качество";
-    default: return @"Баланс";
+    case OblakoAudioSpeed: return OblakoL(@"audio-speed");
+    case OblakoAudioQuality: return OblakoL(@"audio-quality");
+    default: return OblakoL(@"audio-balanced");
     }
 }

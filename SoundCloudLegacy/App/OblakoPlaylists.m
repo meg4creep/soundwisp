@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+#import "OblakoLocalization.h"
 #import "OblakoPlaylists.h"
 #import "OblakoNetwork.h"
 #import "OblakoPreferences.h"
@@ -164,11 +165,11 @@ static NSMutableArray *LoadPlaylists(void)
             [tracks addObject:track];
         }
         if ([tracks count]) {
-            NSString *name = @"Сохранённые";
+            NSString *name = OblakoL(@"saved-playlist");
             NSUInteger suffix = 2;
             NSArray *names = [lists valueForKey:NameKey];
             while ([names containsObject:name])
-                name = [NSString stringWithFormat:@"Сохранённые %lu", (unsigned long)suffix++];
+                name = [NSString stringWithFormat:OblakoL(@"saved-playlist-number"), (unsigned long)suffix++];
             [lists addObject:[NSDictionary dictionaryWithObjectsAndKeys:name, NameKey, tracks, TracksKey, nil]];
             [defaults setObject:lists forKey:PlaylistsKey];
         }
@@ -180,7 +181,7 @@ static NSMutableArray *LoadPlaylists(void)
 static void SavePlaylists(NSArray *lists)
 {
     [[NSUserDefaults standardUserDefaults] setObject:lists forKey:PlaylistsKey];
-    OblakoNetworkLog(@"Плейлисты · изменения сохранены");
+    OblakoNetworkLog(OblakoL(@"log-playlists-saved"));
 }
 
 static NSInteger PlaylistIndex(NSArray *lists, NSString *name)
@@ -195,7 +196,7 @@ static NSInteger PlaylistIndex(NSArray *lists, NSString *name)
 static void PlaylistMessage(NSString *text)
 {
     UIAlertView *alert = [[[UIAlertView alloc] initWithTitle:text message:nil delegate:nil
-        cancelButtonTitle:@"Закрыть" otherButtonTitles:nil] autorelease];
+        cancelButtonTitle:OblakoL(@"close") otherButtonTitles:nil] autorelease];
     [alert show];
 }
 
@@ -216,20 +217,32 @@ static void PlaylistMessage(NSString *text)
 {
     [super viewDidLoad];
     OblakoStyleTable(self.tableView);
-    self.title = self.playlistName ? self.playlistName : (self.trackToAdd ? @"Куда добавить" : @"Плейлисты");
-    self.navigationItem.backBarButtonItem = [[[UIBarButtonItem alloc] initWithTitle:@"Назад"
+    self.title = self.playlistName ? self.playlistName : (self.trackToAdd ? OblakoL(@"choose-playlist") : OblakoL(@"playlists"));
+    self.navigationItem.backBarButtonItem = [[[UIBarButtonItem alloc] initWithTitle:OblakoL(@"back")
         style:UIBarButtonItemStyleBordered target:nil action:NULL] autorelease];
     if (!self.playlistName) {
-        UIBarButtonItem *add = [[[UIBarButtonItem alloc] initWithTitle:@"Новый"
+        UIBarButtonItem *add = [[[UIBarButtonItem alloc] initWithTitle:OblakoL(@"new")
             style:UIBarButtonItemStyleBordered target:self action:@selector(createPlaylist)] autorelease];
         add.tintColor = OblakoAccentColor();
         self.navigationItem.rightBarButtonItem = add;
     }
 }
 
+- (void)updateLanguage
+{
+    self.title = self.playlistName ?: (self.trackToAdd ? OblakoL(@"choose-playlist") : OblakoL(@"playlists"));
+    self.navigationItem.backBarButtonItem.title = OblakoL(@"back");
+    self.navigationItem.rightBarButtonItem.title = OblakoL(@"new");
+}
+
 - (void)viewWillAppear:(BOOL)animated
 {
     [super viewWillAppear:animated];
+    for (UIViewController *controller in self.navigationController.viewControllers) {
+        if ([controller isKindOfClass:[SCPlaylistsController class]])
+            [(SCPlaylistsController *)controller updateLanguage];
+    }
+    OblakoStyleNavigation(self.navigationController);
     OblakoStyleTable(self.tableView);
     self.navigationItem.rightBarButtonItem.tintColor = OblakoAccentColor();
     [self reloadRows];
@@ -252,7 +265,7 @@ static void PlaylistMessage(NSString *text)
         hint.numberOfLines = 0;
         hint.textColor = OblakoSecondaryTextColor();
         hint.backgroundColor = OblakoBackgroundColor();
-        hint.text = self.playlistName ? @"Здесь будут треки из SoundCloud." : @"Нажмите «Новый», чтобы создать плейлист.";
+        hint.text = self.playlistName ? OblakoL(@"empty-playlist") : OblakoL(@"empty-playlists");
         self.tableView.tableFooterView = hint;
     }
     [self.tableView reloadData];
@@ -260,10 +273,10 @@ static void PlaylistMessage(NSString *text)
 
 - (void)createPlaylist
 {
-    UIAlertView *alert = [[[UIAlertView alloc] initWithTitle:@"Новый плейлист" message:nil delegate:self
-        cancelButtonTitle:@"Отмена" otherButtonTitles:@"Создать", nil] autorelease];
+    UIAlertView *alert = [[[UIAlertView alloc] initWithTitle:OblakoL(@"new-playlist") message:nil delegate:self
+        cancelButtonTitle:OblakoL(@"cancel-dialog") otherButtonTitles:OblakoL(@"create"), nil] autorelease];
     alert.alertViewStyle = UIAlertViewStylePlainTextInput;
-    [alert textFieldAtIndex:0].placeholder = @"Название";
+    [alert textFieldAtIndex:0].placeholder = OblakoL(@"playlist-name");
     [alert show];
 }
 
@@ -283,7 +296,7 @@ static void PlaylistMessage(NSString *text)
         return;
     NSMutableArray *lists = LoadPlaylists();
     if (PlaylistIndex(lists, name) != NSNotFound) {
-        PlaylistMessage(@"Такой плейлист уже есть");
+        PlaylistMessage(OblakoL(@"playlist-already-exists"));
         return;
     }
     NSArray *tracks = self.trackToAdd ? [NSArray arrayWithObject:self.trackToAdd] : [NSArray array];
@@ -312,7 +325,7 @@ static void PlaylistMessage(NSString *text)
     NSDictionary *entry = [self.rows objectAtIndex:row.row];
     cell.textLabel.text = [entry objectForKey:self.playlistName ? TitleKey : NameKey];
     cell.detailTextLabel.text = self.playlistName ? OblakoArtistForTrack(entry) :
-        [NSString stringWithFormat:@"Треков: %lu", (unsigned long)[[entry objectForKey:TracksKey] count]];
+        [NSString stringWithFormat:OblakoL(@"playlist-track-count"), (unsigned long)[[entry objectForKey:TracksKey] count]];
     return cell;
 }
 
@@ -391,7 +404,7 @@ static void PlaylistMessage(NSString *text)
     NSDictionary *entry = [self.rows objectAtIndex:row.row];
     if (self.playlistName) {
         if (![self.browserDelegate openOblakoPlaylist:self.rows atIndex:(NSUInteger)row.row])
-            PlaylistMessage(@"Не удалось открыть трек");
+            PlaylistMessage(OblakoL(@"open-track-error"));
         return;
     }
     NSString *name = [entry objectForKey:NameKey];
@@ -411,7 +424,7 @@ static void PlaylistMessage(NSString *text)
     NSMutableArray *tracks = [NSMutableArray arrayWithArray:[[lists objectAtIndex:index] objectForKey:TracksKey]];
     for (NSDictionary *track in tracks) {
         if ([[track objectForKey:URLKey] isEqual:[self.trackToAdd objectForKey:URLKey]]) {
-            PlaylistMessage(@"Трек уже в плейлисте");
+            PlaylistMessage(OblakoL(@"track-already-saved"));
             return;
         }
     }
@@ -433,7 +446,7 @@ static void PlaylistMessage(NSString *text)
 {
     (void)table;
     (void)row;
-    return @"Удалить";
+    return OblakoL(@"delete");
 }
 
 - (void)tableView:(UITableView *)table commitEditingStyle:(UITableViewCellEditingStyle)style forRowAtIndexPath:(NSIndexPath *)row
@@ -518,5 +531,5 @@ void OblakoShareTrack(UIViewController *source, NSURL *url)
         }
     }
     [UIPasteboard generalPasteboard].string = [url absoluteString];
-    PlaylistMessage(@"Ссылка скопирована");
+    PlaylistMessage(OblakoL(@"link-copied"));
 }

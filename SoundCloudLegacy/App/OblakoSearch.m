@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+#import "OblakoLocalization.h"
 #import "OblakoSearch.h"
 #import "OblakoSearchMarkup.h"
 #import "OblakoLibrary.h"
@@ -112,7 +113,7 @@ static int CancelTransfer(void *context, curl_off_t total, curl_off_t current, c
     return [(NSOperation *)context isCancelled];
 }
 
-typedef void (^SearchCompletion)(NSOperation *, NSArray *, NSString *);
+typedef void (^SearchCompletion)(NSOperation *, NSArray *, NSError *);
 
 @interface OblakoSearchOperation : NSOperation
 - (id)initWithAddress:(NSString *)address category:(OblakoSearchCategory)category
@@ -150,8 +151,8 @@ typedef void (^SearchCompletion)(NSOperation *, NSArray *, NSString *);
         long status = 0, tls = 0;
         double seconds = 0, firstByte = 0;
         CURLcode code = CURLE_FAILED_INIT;
-        NSString *kind = _collection ? @"Список треков" : @"Поиск";
-        OblakoNetworkLog([NSString stringWithFormat:@"%@ · GET m.soundcloud.com · публичный HTML", kind]);
+        NSString *kind = _collection ? OblakoL(@"log-track-list") : OblakoL(@"search");
+        OblakoNetworkLog([NSString stringWithFormat:OblakoL(@"log-public-search"), kind]);
         if (handle) {
             curl_easy_setopt(handle, CURLOPT_URL, [_url UTF8String]);
             curl_easy_setopt(handle, CURLOPT_PROTOCOLS_STR, "https");
@@ -178,30 +179,29 @@ typedef void (^SearchCompletion)(NSOperation *, NSArray *, NSString *);
             curl_easy_cleanup(handle);
         }
         if ([self isCancelled]) {
-            OblakoNetworkLog([NSString stringWithFormat:@"%@ · запрос отменён", kind]);
+            OblakoNetworkLog([NSString stringWithFormat:OblakoL(@"log-request-cancelled"), kind]);
             return;
         }
         OblakoNetworkLog([NSString stringWithFormat:
-            @"%@ · m.soundcloud.com · HTTP %ld · curl %d · TLS %ld · %lu байт · первый байт %.2f с · всего %.2f с",
+            OblakoL(@"log-search-response"),
             kind, status, (int)code, tls, (unsigned long)[html length], firstByte, seconds]);
 
-        NSString *error = nil;
+        NSError *error = nil;
         SearchResults results = { [NSMutableArray array], [NSMutableSet set], _category };
         if (code != CURLE_OK || status != 200) {
             if (code == CURLE_OPERATION_TIMEDOUT)
-                error = @"SoundCloud не ответил вовремя.";
+                error = OblakoError(@"search-timeout", 0);
             else if (status)
-                error = [NSString stringWithFormat:@"Не удалось открыть страницу SoundCloud (HTTP %ld).", status];
+                error = OblakoError(@"search-http-error", status);
             else
-                error = @"Не удалось подключиться к SoundCloud.";
+                error = OblakoError(@"search-connection-error", 0);
         } else {
             int cells = _collection ? OblakoReadCollectionMarkup([html bytes], [html length], AcceptResult, &results) :
                 OblakoReadSearchMarkup([html bytes], [html length], _category, AcceptResult, &results);
-            OblakoNetworkLog([NSString stringWithFormat:@"%@ · разбор HTML · категория %d · ячеек %d · принято %lu",
+            OblakoNetworkLog([NSString stringWithFormat:OblakoL(@"log-search-parse"),
                 kind, (int)_category, cells, (unsigned long)[results.entries count]]);
             if (cells < 0 || (cells > 0 && ![results.entries count]))
-                error = _collection ? @"На публичной странице не удалось прочитать список треков." :
-                    @"SoundCloud вернул страницу без распознаваемой выдачи.";
+                error = OblakoError(_collection ? @"collection-read-error" : @"search-read-error", 0);
         }
         NSArray *entries = results.entries;
         dispatch_async(dispatch_get_main_queue(), ^{
@@ -274,7 +274,7 @@ static NSString *RenderedRowsScript(OblakoSearchCategory category, BOOL collecti
          "})()", selector, scope, (unsigned long)offset];
 }
 
-typedef void (^SearchMoreCompletion)(NSOperation *, NSArray *, NSUInteger, BOOL, NSString *);
+typedef void (^SearchMoreCompletion)(NSOperation *, NSArray *, NSUInteger, BOOL, NSError *);
 
 @interface OblakoSearchMoreOperation : NSOperation
 - (id)initWithAddress:(NSString *)address category:(OblakoSearchCategory)category
@@ -330,9 +330,9 @@ typedef void (^SearchMoreCompletion)(NSOperation *, NSArray *, NSUInteger, BOOL,
             return;
         NSArray *entries = results.entries;
         NSUInteger nextOffset = _offset;
-        NSString *error = hasMore && ![entries count] ? @"SoundCloud пока не показал новые результаты." : nil;
-        OblakoNetworkLog([NSString stringWithFormat:@"%@ · продолжение в WebKit · категория %d · добавлено %lu",
-            _collection ? @"Список треков" : @"Поиск", (int)_category, (unsigned long)[entries count]]);
+        NSError *error = hasMore && ![entries count] ? OblakoError(@"no-new-results", 0) : nil;
+        OblakoNetworkLog([NSString stringWithFormat:OblakoL(@"log-more-results"),
+            _collection ? OblakoL(@"log-track-list") : OblakoL(@"search"), (int)_category, (unsigned long)[entries count]]);
         dispatch_async(dispatch_get_main_queue(), ^{
             if (![self isCancelled])
                 _completion(self, entries, nextOffset, hasMore, error);

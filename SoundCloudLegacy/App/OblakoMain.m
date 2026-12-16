@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #import <UIKit/UIKit.h>
 #import "OblakoLibrary.h"
+#import "OblakoLocalization.h"
 #import "OblakoNetwork.h"
 #import "OblakoPlayer.h"
 #import "OblakoPlaylists.h"
@@ -22,7 +23,7 @@
     (void)options;
     [[NSUserDefaults standardUserDefaults] registerDefaults:
         [NSDictionary dictionaryWithObject:[NSNumber numberWithBool:YES] forKey:@"soundwisp.networkLogging"]];
-    OblakoNetworkLog(@"Приложение · запуск");
+    OblakoNetworkLog(OblakoL(@"log-app-start"));
     [application setStatusBarStyle:OblakoLightTheme() ? UIStatusBarStyleDefault : UIStatusBarStyleBlackOpaque];
     _player = [[OblakoPlayer alloc] init];
     _tabs = [OblakoTabs(self, _player) retain];
@@ -33,7 +34,15 @@
     [_window makeKeyAndVisible];
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(appearanceChanged:)
         name:OblakoAppearanceChanged object:nil];
+    [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(languageChanged:)
+        name:OblakoLanguageChanged object:nil];
     return YES;
+}
+
+- (void)languageChanged:(NSNotification *)note
+{
+    (void)note;
+    OblakoLocalizeTabs(_tabs);
 }
 
 - (void)appearanceChanged:(NSNotification *)note
@@ -47,14 +56,14 @@
 - (void)tabBarController:(UITabBarController *)tabs didSelectViewController:(UIViewController *)controller
 {
     (void)controller;
-    OblakoNetworkLog([NSString stringWithFormat:@"Интерфейс · выбрана вкладка %lu", (unsigned long)tabs.selectedIndex + 1]);
+    OblakoNetworkLog([NSString stringWithFormat:OblakoL(@"log-tab-selected"), (unsigned long)tabs.selectedIndex + 1]);
 }
 
 - (void)applicationDidEnterBackground:(UIApplication *)application
 {
     (void)application;
     [_player publishNowPlaying];
-    OblakoNetworkLog(@"Приложение · переход в фон");
+    OblakoNetworkLog(OblakoL(@"log-app-background"));
 }
 
 - (void)remoteControlReceivedWithEvent:(UIEvent *)event
@@ -65,7 +74,7 @@
 - (void)applicationWillEnterForeground:(UIApplication *)application
 {
     (void)application;
-    OblakoNetworkLog(@"Приложение · возврат из фона");
+    OblakoNetworkLog(OblakoL(@"log-app-foreground"));
 }
 
 - (BOOL)openOblakoPlaylist:(NSArray *)tracks atIndex:(NSUInteger)index
@@ -81,7 +90,7 @@
 - (void)applicationDidReceiveMemoryWarning:(UIApplication *)application
 {
     (void)application;
-    OblakoLogMemory(@"предупреждение iOS");
+    OblakoLogMemory(OblakoL(@"log-memory-warning"));
     yozora_release_memory_async();
 }
 

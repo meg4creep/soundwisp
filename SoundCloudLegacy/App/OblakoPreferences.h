@@ -8,3 +8,4 @@ void OblakoSetLightTheme(BOOL light);
 OblakoAudioMode OblakoPreferredAudioMode(void);
 void OblakoSetPreferredAudioMode(OblakoAudioMode mode);
 NSString *OblakoAudioModeTitle(OblakoAudioMode mode);
+NSString *OblakoArchitecture(void);

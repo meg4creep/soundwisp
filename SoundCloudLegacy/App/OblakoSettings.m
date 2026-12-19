@@ -19,7 +19,7 @@ static UILabel *SettingsLabel(CGFloat width, CGFloat height, NSString *text)
 {
     UILabel *label = [[[UILabel alloc] initWithFrame:CGRectMake(0, 0, width, height)] autorelease];
     label.autoresizingMask = UIViewAutoresizingFlexibleWidth;
-    label.textAlignment = UITextAlignmentCenter;
+    label.textAlignment = OblakoTextCenter;
     label.backgroundColor = OblakoBackgroundColor();
     label.textColor = OblakoSecondaryTextColor();
     label.font = [UIFont systemFontOfSize:13];
@@ -118,7 +118,7 @@ static const OblakoAudioMode AudioModes[] = {OblakoAudioSpeed, OblakoAudioBalanc
         UILabel *label = SettingsLabel(header.bounds.size.width - 20, height,
             section == 0 ? OblakoL(@"developers") : OblakoL(@"testers"));
         label.frame = CGRectOffset(label.frame, 10, 0);
-        label.textAlignment = UITextAlignmentLeft;
+        label.textAlignment = OblakoTextLeft;
         label.font = [UIFont boldSystemFontOfSize:14];
         [header addSubview:label];
     }
@@ -180,7 +180,7 @@ typedef enum {
     OblakoStyleTable(self.tableView);
     NSString *version = [[NSBundle mainBundle] objectForInfoDictionaryKey:@"SoundwispRelease"];
     self.tableView.tableFooterView = SettingsLabel(self.tableView.bounds.size.width, 56,
-        [NSString stringWithFormat:@"soundwisp %@ · armv7", version]);
+        [NSString stringWithFormat:@"soundwisp %@ · %@", version, OblakoArchitecture()]);
     [self.tableView reloadData];
 }
 
@@ -206,7 +206,7 @@ typedef enum {
     label.frame = CGRectOffset(label.frame, 12, 4);
     label.backgroundColor = [UIColor clearColor];
     label.textColor = OblakoTextColor();
-    label.textAlignment = UITextAlignmentLeft;
+    label.textAlignment = OblakoTextLeft;
     label.font = [UIFont boldSystemFontOfSize:17];
     label.isAccessibilityElement = NO;
     [cell.contentView addSubview:label];

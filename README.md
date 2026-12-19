@@ -1,4 +1,4 @@
-# soundwisp v.1.2.0
+# soundwisp v.1.2.1
 
 Неофициальный клиент SoundCloud с русским и английским интерфейсом для старых iPhone и iPad. Код приложения, ресурсы и сборочный скрипт находятся в [`SoundCloudLegacy`](SoundCloudLegacy/README.md).
 
@@ -20,7 +20,7 @@
 
 ## Сборка и состояние
 
-Инструкции — в [`SoundCloudLegacy/README.md`](SoundCloudLegacy/README.md). Скрипт собирает armv7 IPA из закреплённой версии Yozora; поддержка iOS 5/6 подтверждается только после проверки legacy-сборки и запуска на устройствах этих версий.
+Инструкции — в [`SoundCloudLegacy/README.md`](SoundCloudLegacy/README.md). Скрипт собирает отдельные IPA для armv7 и arm64 из закреплённой версии Yozora. Универсальный IPA содержит оба среза Mach-O, собранных через `lipo`. Минимум armv7 — iOS 5.0, минимум arm64 — iOS 7.0. Сборка и запуск на устройстве проверяются отдельно.
 
 ## Документы и лицензии
 

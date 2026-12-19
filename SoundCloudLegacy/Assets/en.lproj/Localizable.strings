@@ -48,7 +48,7 @@
 "search" = "Search";
 "player" = "Player";
 "offline" = "Offline";
-"diagnostics-device" = "soundwisp %@ (%@) · armv7\niOS %@ · %s · RAM %llu MB";
+"diagnostics-device" = "soundwisp %@ (%@) · %@\niOS %@ · %s · RAM %llu MB";
 "network" = "Network";
 "sound" = "Sound";
 "track" = "Track";

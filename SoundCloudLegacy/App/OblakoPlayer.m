@@ -110,7 +110,7 @@ static UILabel *Label(UIFont *font, UIColor *color)
     UILabel *label = [[[UILabel alloc] initWithFrame:CGRectZero] autorelease];
     label.backgroundColor = [UIColor clearColor];
     label.textColor = color;
-    label.textAlignment = UITextAlignmentCenter;
+    label.textAlignment = OblakoTextCenter;
     label.font = font;
     return label;
 }
@@ -185,9 +185,9 @@ static UILabel *Label(UIFont *font, UIColor *color)
     _artist = Label([UIFont systemFontOfSize:14], secondary);
     _artist.adjustsFontSizeToFitWidth = YES;
     _position = Label([UIFont systemFontOfSize:12], secondary);
-    _position.textAlignment = UITextAlignmentLeft;
+    _position.textAlignment = OblakoTextLeft;
     _duration = Label([UIFont systemFontOfSize:12], secondary);
-    _duration.textAlignment = UITextAlignmentRight;
+    _duration.textAlignment = OblakoTextRight;
     _status = Label([UIFont systemFontOfSize:13], secondary);
     _status.numberOfLines = 2;
 
@@ -228,8 +228,8 @@ static UILabel *Label(UIFont *font, UIColor *color)
     _commentBody.numberOfLines = 2;
     for (UILabel *label in @[_commentAuthor, _commentBody]) {
         label.isAccessibilityElement = NO;
-        label.textAlignment = UITextAlignmentLeft;
-        label.lineBreakMode = UILineBreakModeTailTruncation;
+        label.textAlignment = OblakoTextLeft;
+        label.lineBreakMode = OblakoTextTruncate;
         [_commentCard addSubview:label];
     }
 

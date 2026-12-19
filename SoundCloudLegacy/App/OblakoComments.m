@@ -191,7 +191,7 @@ static NSArray *ReadComments(NSData *html, NSURL *url)
     UILabel *label = [[[UILabel alloc] initWithFrame:CGRectMake(0, 0, self.tableView.bounds.size.width, 72)] autorelease];
     label.backgroundColor = OblakoBackgroundColor();
     label.textColor = OblakoSecondaryTextColor();
-    label.textAlignment = UITextAlignmentCenter;
+    label.textAlignment = OblakoTextCenter;
     label.font = [UIFont systemFontOfSize:14];
     label.numberOfLines = 0;
     label.text = status;
@@ -230,7 +230,7 @@ static NSArray *ReadComments(NSData *html, NSURL *url)
     NSString *body = [[_page.rows objectAtIndex:index.row] objectForKey:@"body"];
     CGSize size = [body sizeWithFont:[UIFont systemFontOfSize:15]
         constrainedToSize:CGSizeMake(MAX(80, table.bounds.size.width - 55), 132)
-        lineBreakMode:UILineBreakModeWordWrap];
+        lineBreakMode:OblakoTextWrap];
     return MAX(58, ceil(size.height) + 32);
 }
 
@@ -244,7 +244,7 @@ static NSArray *ReadComments(NSData *html, NSURL *url)
         cell = [[[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:reuse] autorelease];
         cell.textLabel.font = [UIFont systemFontOfSize:15];
         cell.textLabel.numberOfLines = 7;
-        cell.textLabel.lineBreakMode = UILineBreakModeWordWrap;
+        cell.textLabel.lineBreakMode = OblakoTextWrap;
     }
     OblakoStyleCell(cell);
     if (!time) {

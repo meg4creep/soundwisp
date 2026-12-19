@@ -48,6 +48,23 @@ void OblakoStyleNavigation(UINavigationController *navigation)
     [bar setBackgroundImage:background forBarMetrics:UIBarMetricsDefault];
     [bar setBackgroundImage:background forBarMetrics:UIBarMetricsLandscapePhone];
     UIColor *text = OblakoTextColor();
+#if __IPHONE_OS_VERSION_MAX_ALLOWED >= 130000
+    if (@available(iOS 13.0, *)) {
+        UINavigationBarAppearance *appearance = [[[UINavigationBarAppearance alloc] init] autorelease];
+        [appearance configureWithOpaqueBackground];
+        appearance.backgroundColor = OblakoSurfaceColor();
+        appearance.titleTextAttributes = @{NSForegroundColorAttributeName: text};
+        bar.standardAppearance = appearance;
+        bar.compactAppearance = appearance;
+        bar.scrollEdgeAppearance = appearance;
+        if (@available(iOS 15.0, *))
+            bar.compactScrollEdgeAppearance = appearance;
+    }
+#endif
+#if __IPHONE_OS_VERSION_MAX_ALLOWED >= 70000
+    if (@available(iOS 7.0, *))
+        bar.tintColor = OblakoAccentColor();
+#endif
     bar.titleTextAttributes = @{UITextAttributeTextColor: text,
         UITextAttributeTextShadowColor: light ? [UIColor clearColor] : [UIColor blackColor]};
     // Older UIKit keeps the title view of an item already on the stack.
@@ -59,8 +76,8 @@ void OblakoStyleNavigation(UINavigationController *navigation)
             title = [[[OblakoNavigationTitle alloc] initWithFrame:CGRectZero] autorelease];
             title.backgroundColor = [UIColor clearColor];
             title.font = [UIFont boldSystemFontOfSize:20];
-            title.textAlignment = UITextAlignmentCenter;
-            title.lineBreakMode = UILineBreakModeTailTruncation;
+            title.textAlignment = OblakoTextCenter;
+            title.lineBreakMode = OblakoTextTruncate;
         }
         title.text = item.title;
         title.textColor = text;
@@ -261,7 +278,7 @@ static void PlaylistMessage(NSString *text)
         self.tableView.tableFooterView = [[[UIView alloc] initWithFrame:CGRectZero] autorelease];
     } else {
         UILabel *hint = [[[UILabel alloc] initWithFrame:CGRectMake(0, 0, self.tableView.bounds.size.width, 78)] autorelease];
-        hint.textAlignment = UITextAlignmentCenter;
+        hint.textAlignment = OblakoTextCenter;
         hint.numberOfLines = 0;
         hint.textColor = OblakoSecondaryTextColor();
         hint.backgroundColor = OblakoBackgroundColor();

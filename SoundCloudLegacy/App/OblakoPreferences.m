@@ -38,3 +38,12 @@ NSString *OblakoAudioModeTitle(OblakoAudioMode mode)
     default: return OblakoL(@"audio-balanced");
     }
 }
+
+NSString *OblakoArchitecture(void)
+{
+#if defined(__arm64__)
+    return @"arm64";
+#else
+    return @"armv7";
+#endif
+}

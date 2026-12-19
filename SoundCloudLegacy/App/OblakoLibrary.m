@@ -443,7 +443,7 @@ static NSString *CategoryTitle(OblakoSearchCategory category)
     UILabel *label = [[[UILabel alloc] initWithFrame:CGRectMake(0, 0, self.tableView.bounds.size.width, 72)] autorelease];
     label.backgroundColor = OblakoBackgroundColor();
     label.textColor = OblakoSecondaryTextColor();
-    label.textAlignment = UITextAlignmentCenter;
+    label.textAlignment = OblakoTextCenter;
     label.font = [UIFont systemFontOfSize:14];
     label.numberOfLines = 0;
     label.text = message;
@@ -826,11 +826,40 @@ void OblakoStyleTabs(UITabBarController *tabs)
     tabs.tabBar.backgroundImage = light ? OblakoFlatColorImage(OblakoSurfaceColor()) : nil;
     tabs.tabBar.selectionIndicatorImage = light ?
         OblakoFlatColorImage([UIColor colorWithRed:0.99 green:0.93 blue:0.89 alpha:1]) : nil;
+#if __IPHONE_OS_VERSION_MAX_ALLOWED >= 70000
+    if (@available(iOS 7.0, *)) {
+        tabs.tabBar.translucent = NO;
+        tabs.tabBar.tintColor = OblakoAccentColor();
+        tabs.tabBar.barTintColor = OblakoSurfaceColor();
+    }
+#endif
+#if __IPHONE_OS_VERSION_MAX_ALLOWED >= 130000
+    if (@available(iOS 13.0, *)) {
+        UITabBarAppearance *appearance = [[[UITabBarAppearance alloc] init] autorelease];
+        [appearance configureWithOpaqueBackground];
+        appearance.backgroundColor = OblakoSurfaceColor();
+        for (UITabBarItemAppearance *item in @[appearance.stackedLayoutAppearance,
+                appearance.inlineLayoutAppearance, appearance.compactInlineLayoutAppearance]) {
+            item.normal.titleTextAttributes = @{NSForegroundColorAttributeName: OblakoSecondaryTextColor()};
+            item.selected.titleTextAttributes = @{NSForegroundColorAttributeName: OblakoAccentColor()};
+        }
+        tabs.tabBar.standardAppearance = appearance;
+        if (@available(iOS 15.0, *))
+            tabs.tabBar.scrollEdgeAppearance = appearance;
+    }
+#endif
     for (UINavigationController *navigation in tabs.viewControllers) {
         OblakoStyleNavigation(navigation);
         UITabBarItem *item = navigation.tabBarItem;
-        [item setFinishedSelectedImage:TabIcon(item.tag, OblakoAccentColor())
-            withFinishedUnselectedImage:TabIcon(item.tag, OblakoSecondaryTextColor())];
+        UIImage *normal = TabIcon(item.tag, OblakoSecondaryTextColor());
+        UIImage *selected = TabIcon(item.tag, OblakoAccentColor());
+#if __IPHONE_OS_VERSION_MAX_ALLOWED >= 70000
+        if (@available(iOS 7.0, *)) {
+            item.image = [normal imageWithRenderingMode:UIImageRenderingModeAlwaysOriginal];
+            item.selectedImage = [selected imageWithRenderingMode:UIImageRenderingModeAlwaysOriginal];
+        } else
+#endif
+            [item setFinishedSelectedImage:selected withFinishedUnselectedImage:normal];
         [item setTitleTextAttributes:@{UITextAttributeTextColor: OblakoSecondaryTextColor(),
             UITextAttributeTextShadowColor: [UIColor clearColor]} forState:UIControlStateNormal];
         [item setTitleTextAttributes:@{UITextAttributeTextColor: OblakoAccentColor(),

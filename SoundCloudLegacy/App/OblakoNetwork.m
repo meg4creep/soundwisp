@@ -61,7 +61,7 @@ static NSString *DeviceSummary(void)
     NSDictionary *bundle = [[NSBundle mainBundle] infoDictionary];
     return [NSString stringWithFormat:OblakoL(@"diagnostics-device"),
         [bundle objectForKey:@"CFBundleShortVersionString"], [bundle objectForKey:@"CFBundleVersion"],
-        [[UIDevice currentDevice] systemVersion], hardware,
+        OblakoArchitecture(), [[UIDevice currentDevice] systemVersion], hardware,
         [[NSProcessInfo processInfo] physicalMemory] / (1024ULL * 1024ULL)];
 }
 
@@ -322,6 +322,7 @@ static NSData *TestTone(void)
 @interface OblakoNetworkController : UIViewController <AVAudioPlayerDelegate> {
     UITextView *_log;
     UISegmentedControl *_tools;
+    UIButton *_copyButton, *_clearButton;
     AVAudioPlayer *_tone;
     UIActivityIndicatorView *_checking;
     BOOL _reloadScheduled;
@@ -337,44 +338,45 @@ static NSData *TestTone(void)
     UIView *root = [[[UIView alloc] initWithFrame:[[UIScreen mainScreen] applicationFrame]] autorelease];
     root.backgroundColor = OblakoBackgroundColor();
     self.view = root;
-    CGFloat width = root.bounds.size.width;
-    CGFloat height = root.bounds.size.height;
     UISegmentedControl *tools = [[[UISegmentedControl alloc] initWithItems:
         [NSArray arrayWithObjects:OblakoL(@"network"), OblakoL(@"sound"), OblakoL(@"track"), nil]] autorelease];
     _tools = tools;
-    tools.frame = CGRectMake(8, 8, width - 16, 32);
-    tools.autoresizingMask = UIViewAutoresizingFlexibleWidth;
     tools.momentary = YES;
     tools.tintColor = OblakoSurfaceColor();
     [tools addTarget:self action:@selector(runTool:) forControlEvents:UIControlEventValueChanged];
     [tools setEnabled:self.browserDelegate != nil forSegmentAtIndex:2];
     [root addSubview:tools];
     _checking = [[[UIActivityIndicatorView alloc] initWithActivityIndicatorStyle:UIActivityIndicatorViewStyleWhite] autorelease];
-    _checking.frame = CGRectMake(width - 30, 52, 20, 20);
-    _checking.autoresizingMask = UIViewAutoresizingFlexibleLeftMargin;
     [root addSubview:_checking];
     UIButton *copy = [UIButton buttonWithType:UIButtonTypeRoundedRect];
-    copy.frame = CGRectMake(8, 46, (width - 24) / 2, 34);
-    copy.autoresizingMask = UIViewAutoresizingFlexibleWidth;
+    _copyButton = copy;
     [copy setTitle:OblakoL(@"copy-log") forState:UIControlStateNormal];
     [copy addTarget:self action:@selector(copyLog) forControlEvents:UIControlEventTouchUpInside];
     [root addSubview:copy];
     UIButton *clear = [UIButton buttonWithType:UIButtonTypeRoundedRect];
-    clear.frame = CGRectMake(width / 2 + 4, 46, (width - 24) / 2, 34);
-    clear.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleLeftMargin;
+    _clearButton = clear;
     [clear setTitle:OblakoL(@"clear-log") forState:UIControlStateNormal];
     [clear addTarget:self action:@selector(clearLog) forControlEvents:UIControlEventTouchUpInside];
     [root addSubview:clear];
-    [root bringSubviewToFront:_checking];
-    _checking.frame = CGRectMake(width - 33, 14, 18, 18);
     _checking.userInteractionEnabled = NO;
-    _log = [[[UITextView alloc] initWithFrame:CGRectMake(4, 88, width - 8, MAX((CGFloat)0, height - 92))] autorelease];
-    _log.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    _log = [[[UITextView alloc] initWithFrame:CGRectZero] autorelease];
     _log.editable = NO;
     _log.backgroundColor = OblakoBackgroundColor();
     _log.textColor = OblakoTextColor();
     _log.font = [UIFont systemFontOfSize:12];
     [root addSubview:_log];
+}
+
+- (void)viewDidLayoutSubviews
+{
+    [super viewDidLayoutSubviews];
+    CGSize size = self.view.bounds.size;
+    CGFloat buttonWidth = MAX(0, (size.width - 24) / 2);
+    _tools.frame = CGRectMake(8, 8, MAX(0, size.width - 42), 32);
+    _checking.frame = CGRectMake(size.width - 26, 15, 18, 18);
+    _copyButton.frame = CGRectMake(8, 46, buttonWidth, 34);
+    _clearButton.frame = CGRectMake(16 + buttonWidth, 46, buttonWidth, 34);
+    _log.frame = CGRectMake(4, 88, MAX(0, size.width - 8), MAX(0, size.height - 92));
 }
 
 - (void)viewDidLoad
@@ -408,6 +410,7 @@ static NSData *TestTone(void)
 {
     _log = nil;
     _tools = nil;
+    _copyButton = _clearButton = nil;
     _checking = nil;
     [super viewDidUnload];
 }

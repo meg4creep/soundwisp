@@ -82,7 +82,7 @@ NSURL *OblakoOfflineTrackURL(NSDictionary *entry)
     UILabel *guide = [[[UILabel alloc] initWithFrame:CGRectMake(0, 0, self.tableView.bounds.size.width, 112)] autorelease];
     guide.backgroundColor = OblakoBackgroundColor();
     guide.textColor = OblakoSecondaryTextColor();
-    guide.textAlignment = UITextAlignmentCenter;
+    guide.textAlignment = OblakoTextCenter;
     guide.font = [UIFont systemFontOfSize:13];
     guide.numberOfLines = 0;
     guide.text = OblakoL(@"offline-guide");
@@ -126,7 +126,7 @@ NSURL *OblakoOfflineTrackURL(NSDictionary *entry)
     UILabel *label = (UILabel *)self.tableView.tableHeaderView;
     if (!label) {
         label = [[[UILabel alloc] initWithFrame:CGRectMake(0, 0, self.tableView.bounds.size.width, 56)] autorelease];
-        label.textAlignment = UITextAlignmentCenter;
+        label.textAlignment = OblakoTextCenter;
         label.font = [UIFont systemFontOfSize:13];
         label.numberOfLines = 0;
         self.tableView.tableHeaderView = label;

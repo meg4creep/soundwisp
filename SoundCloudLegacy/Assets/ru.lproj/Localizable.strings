@@ -48,7 +48,7 @@
 "search" = "Поиск";
 "player" = "Плеер";
 "offline" = "Офлайн";
-"diagnostics-device" = "soundwisp %@ (%@) · armv7\niOS %@ · %s · ОЗУ %llu МБ";
+"diagnostics-device" = "soundwisp %@ (%@) · %@\niOS %@ · %s · ОЗУ %llu МБ";
 "network" = "Сеть";
 "sound" = "Звук";
 "track" = "Трек";

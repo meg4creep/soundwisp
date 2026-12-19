@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-only
-"""Stage and build the armv7 soundwisp variant of the pinned upstream tree."""
+"""Build soundwisp for armv7, arm64, or both from the pinned Yozora tree."""
 
 import argparse
 import json
@@ -10,19 +10,25 @@ import re
 import plistlib
 import shutil
 import subprocess
+import struct
+import zlib
+import tempfile
+import zipfile
 
 ROOT = Path(__file__).resolve().parent
 UPSTREAM = "https://github.com/sqmrak/yozora.git"
 REVISION = "825c5c38d7e7fb757572d46473cc55f898388f32"
 STAGE = ROOT / "build" / "yozora"
-VERSION = "1.2.0"
+VERSION = "1.2.1"
 PRERELEASE = ""
 VERSION_PARTS = tuple(int(part) for part in VERSION.split("."))
 VERSION_PREFIX = "v." if VERSION_PARTS[0] >= 1 or (VERSION_PARTS[:2] == (0, 5) and VERSION_PARTS >= (0, 5, 10)) else ""
 RELEASE = f"{VERSION_PREFIX}{VERSION}" + (f"-{PRERELEASE}" if PRERELEASE else "")
-IPA = f"soundwisp-{RELEASE}-armv7.ipa"
+ARCHITECTURES = ("armv7", "arm64")
 APP_SOURCES = tuple(sorted((ROOT / "App").glob("Oblako*.[hmc]")))
 LOCALIZATIONS = ("en", "ru")
+PHONE_LAUNCH_SIZES = ((320, 480, 2, "7.0"), (320, 568, 2, "7.0"),
+                      (375, 667, 2, "8.0"), (414, 736, 3, "8.0"))
 
 
 def run(*args, cwd=None, capture=False):
@@ -47,7 +53,7 @@ def write(name, data):
         path.write_bytes(data)
 
 
-def prepare(source, built_core=None):
+def prepare(source, slices, built_core=None):
     if not STAGE.exists():
         STAGE.parent.mkdir(parents=True, exist_ok=True)
         run("git", "init", "-q", str(STAGE))
@@ -213,13 +219,31 @@ namespace WebCore {''')
             plist[key].pop("CFBundleAlternateIcons", None)
     plist["CFBundleDevelopmentRegion"] = "ru"
     plist["CFBundleLocalizations"] = list(LOCALIZATIONS)
-    plist["UIRequiredDeviceCapabilities"] = ["armv7"]
+    plist.pop("UIRequiredDeviceCapabilities", None)
+    plist.pop("UIAppFonts", None)
+    plist["UIViewControllerBasedStatusBarAppearance"] = False
+    plist["UILaunchImages"] = [
+        launch_entry(f"Launch-{width}x{height}", width, height, minimum)
+        for width, height, _, minimum in PHONE_LAUNCH_SIZES
+    ] + [launch_entry("Launch-Landscape-414x736", 414, 736, "8.0", "Landscape")]
+    plist["UILaunchImages~ipad"] = [
+        launch_entry("Launch-iPad-Portrait", 768, 1024, "7.0"),
+        launch_entry("Launch-iPad-Landscape", 768, 1024, "7.0", "Landscape"),
+    ]
+    plist["UILaunchScreen"] = {"UIImageName": "Icon-60"}
+    plist["UIRequiresFullScreen"] = True
     plist["UIBackgroundModes"] = ["audio"]
     plist["UIFileSharingEnabled"] = True
-    write("app/Info.plist", plistlib.dumps(plist))
+    for arch, minimum in zip(ARCHITECTURES, ("5.0", "7.0")):
+        write(f"app/Info-{arch}.plist", plistlib.dumps(dict(plist, MinimumOSVersion=minimum,
+                                                           UIRequiredDeviceCapabilities=[arch])))
 
     for icon in sorted((ROOT / "Assets" / "Icons").glob("Icon*.png")):
         write(f"app/icons/{icon.name}", icon.read_bytes())
+    for image in sorted((ROOT / "Assets" / "Launch").glob("*.png")):
+        write(f"app/launch/{image.name}", image.read_bytes())
+    for name, dimensions in launch_images().items():
+        write(f"app/launch/{name}", launch_png(*dimensions))
     for path in APP_SOURCES:
         write(f"app/{path.name}", path.read_bytes())
 
@@ -260,7 +284,7 @@ namespace WebCore {''')
     write("scripts/test_web_deps.py", web_probe)
 
     text_build = pinned_file("scripts/build_text_deps.sh").decode()
-    text_build = replace_once(text_build, "yozora_slices=(armv7 arm64)", "yozora_slices=(armv7)")
+    text_build = replace_once(text_build, "yozora_slices=(armv7 arm64)", "yozora_slices=(" + " ".join(slices) + ")")
     text_build = replace_once(text_build, 'else\n    mkdir -p "${yozora_build}/universal"',
                               'elif [[ "${#yozora_slices[@]}" -eq 2 ]]; then\n    mkdir -p "${yozora_build}/universal"')
     write("scripts/build_text_deps.sh", text_build)
@@ -272,82 +296,147 @@ namespace WebCore {''')
     python3 -B "${yozora_root}/scripts/oblako_macos_webkit.py" "${yozora_source}"
 fi
 # YOZORA_SLICES limits the build''')
+    webcore = replace_once(webcore, '    # a cmake tree keeps the absolute path',
+                           '''    yozora_optimization=-O3
+    if [[ "${YOZORA_SLICE}" == arm64 ]]; then
+        yozora_optimization=-Oz
+    fi
+    yozora_release_flags=("-DCMAKE_C_FLAGS_RELEASE=${yozora_optimization} -DNDEBUG"
+                          "-DCMAKE_CXX_FLAGS_RELEASE=${yozora_optimization} -DNDEBUG")
+    # a cmake tree keeps the absolute path''')
+    webcore = replace_once(webcore, '        -DCMAKE_CXX_FLAGS="${yozora_flags}"',
+                           '        "${yozora_release_flags[@]}" -DCMAKE_CXX_FLAGS="${yozora_flags}"')
     write("scripts/build_webcore_ios.sh", webcore)
 
     config = pinned_file("meow.toml").decode()
-    config = replace_once(config, 'default = ["ipa-armv7", "ipa-arm64"]', 'default = ["ipa-armv7"]')
-    config = replace_once(config, '''[step.text-deps]
+    config = replace_once(config, 'default = ["ipa-armv7", "ipa-arm64"]',
+                          'default = ' + json.dumps([f"ipa-{arch}" for arch in slices]))
+    config = replace_once(config, """[step.text-deps]
 run = [["bash", "scripts/build_text_deps.sh", "ios"]]
-needs = ["core-deps"]''', '''[step.text-deps]
+needs = ["core-deps"]""", """[step.text-deps]
 run = [["bash", "scripts/build_text_deps.sh", "ios"]]
-needs = ["core-deps", "web-deps"]''')
-    config = replace_once(config, ', "build/core/deps/arm64/text/lib/libharfbuzz.a"', '')
-    config = replace_once(config, ', "build/core/deps/arm64/web/yozora-inputs.json"', '')
+needs = ["core-deps", "web-deps"]""")
+    for dependency in ("text/lib/libharfbuzz.a", "web/yozora-inputs.json"):
+        original = json.dumps([f"build/core/deps/{arch}/{dependency}" for arch in ARCHITECTURES])
+        selected = json.dumps([f"build/core/deps/{arch}/{dependency}" for arch in slices])
+        config = replace_once(config, f"outputs = {original}", f"outputs = {selected}")
     web_start = config.index("[step.web-deps]")
     web_end = config.index("\n[", web_start + 1)
     web_step = config[web_start:web_end]
-    web_step = replace_once(web_step, 'env = { ', 'env = { YOZORA_WEB_DEPS_ARCHES = "armv7", ')
+    web_step = replace_once(web_step, 'env = { ', f'env = {{ YOZORA_WEB_DEPS_ARCHES = "{",".join(slices)}", ')
     config = config[:web_start] + web_step + config[web_end:]
-    head, tail = config.split("[target.app-armv7]", 1)
-    target, rest = tail.split("[target.app-arm64]", 1)
-    start = target.index("[[target.app-armv7.src]]")
+    if built_core:
+        reuse_core(built_core, slices)
+    for arch in ARCHITECTURES:
+        config = configure_target(config, arch, bool(built_core))
+    write("meow.toml", configure_packages(config))
+
+
+def configure_target(config, arch, use_built_core):
+    start = config.index(f"[target.app-{arch}]")
+    next_target = {"armv7": "app-arm64", "arm64": "app"}[arch]
+    end = config.index(f"\n[target.{next_target}]", start + 1)
+    target = config[start:end]
+    source_start = target.index(f"[[target.app-{arch}.src]]")
     native = [f"app/{path.name}" for path in APP_SOURCES if path.suffix in {".m", ".c"}]
-    target = target[:start] + '[[target.app-armv7.src]]\nfiles = ' + json.dumps(
-        native + ["app/YZStreamProxy.m"]) + "\n\n"
-    target = replace_once(target, '"-Icore/core"]', '"-Icore/core", "-I${DEPS}/armv7/web/include", "-I${DEPS}/armv7/web/include/libxml2"]')
+    target = target[:source_start] + f'[[target.app-{arch}.src]]\nfiles = ' + json.dumps(
+        native + ["app/YZStreamProxy.m", "core/yozora_divdc3.c"]) + "\n"
+    target = replace_once(target, '"-Icore/core"]',
+        f'"-Icore/core", "-I${{DEPS}}/{arch}/web/include", "-I${{DEPS}}/{arch}/web/include/libxml2"]')
     if platform.system() == "Darwin":
         target = replace_once(target, '"-Werror", "-Icore",',
                               '"-Werror", "-Wno-error=cast-function-type-mismatch", "-Icore",')
+    if arch == "arm64":
+        target = replace_once(target, '"-Icore",', '"-Wno-deprecated-declarations", "-Icore",')
+        if platform.system() == "Darwin":
+            # Current Apple ld ignores -sdk_version. Keep the true linked SDK
+            # while emitting an iOS 7-compatible LC_VERSION_MIN_IPHONEOS.
+            target = replace_once(target, '"-Wl,-sdk_version,${SDK_V64_VERSION}"',
+                                  '"-Wl,-platform_version,ios,7.0,${SDK_V64_VERSION}"')
     target = replace_once(target, 'entitlements = "${ENTITLEMENTS}"',
                            'entitlements = "tools/oblako.entitlements"')
     target = replace_once(target, '"-framework", "CoreLocation",',
                            '"-framework", "MediaPlayer", "-framework", "ImageIO", "-framework", "CoreFoundation", "-framework", "CoreLocation",')
-    if built_core:
-        reuse_core(built_core)
+    if use_built_core:
         target = replace_once(target, 'needs = ["webcore-${slice}"]', 'needs = []')
-    config = head + "[target.app-armv7]" + target + "[target.app-arm64]" + rest
-    config = config.replace('"build/armv7/Yozora"', '"build/armv7/soundwisp"')
-    config = config.replace('"build/armv7/Yozora.map"', '"build/armv7/soundwisp.map"')
-    config = config.replace('build/${slice}/Yozora.map', 'build/${slice}/soundwisp.map', 1)
-    # The armv7 IPA still runs the original Mach-O, signature and minimum-OS verification.
-    config = replace_once(config, 'needs = ["app-armv7", "symbols-armv7"]', 'needs = ["app-armv7"]')
+    config = config[:start] + target + config[end:]
+    config = config.replace(f'"build/{arch}/Yozora"', f'"build/{arch}/soundwisp"')
+    config = config.replace(f'"build/{arch}/Yozora.map"', f'"build/{arch}/soundwisp.map"')
+    config = replace_once(config, f'needs = ["app-{arch}", "symbols-{arch}"]', f'needs = ["app-{arch}"]')
+    if arch == "arm64":
+        config = replace_once(config, 'slices = ["arm64"]\nmin_ios = "5.0"',
+                              'slices = ["arm64"]\nmin_ios = "7.0"')
+    return config
+
+
+def launch_entry(name, width, height, minimum, orientation="Portrait"):
+    return {"UILaunchImageName": name, "UILaunchImageSize": f"{{{width}, {height}}}",
+            "UILaunchImageOrientation": orientation, "UILaunchImageMinimumOSVersion": minimum}
+
+
+def launch_images():
+    images = {f"Launch-{width}x{height}@{scale}x.png": (width * scale, height * scale)
+              for width, height, scale, _ in PHONE_LAUNCH_SIZES}
+    images["Launch-Landscape-414x736@3x.png"] = (2208, 1242)
+    images["Default-568h@2x.png"] = (640, 1136)
+    for scale, suffix in ((1, ""), (2, "@2x")):
+        images[f"Launch-iPad-Portrait{suffix}.png"] = (768 * scale, 1024 * scale)
+        images[f"Launch-iPad-Landscape{suffix}.png"] = (1024 * scale, 768 * scale)
+    return images
+
+
+def launch_png(width, height):
+    # A solid 8-bit grayscale PNG using the dark theme background.
+    def chunk(tag, data):
+        return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", zlib.crc32(tag + data))
+
+    header = struct.pack(">IIBBBBB", width, height, 8, 0, 0, 0, 0)
+    pixels = (b"\x00" + b"\x14" * width) * height
+    return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header) + chunk(b"IDAT", zlib.compress(pixels, 9)) + chunk(b"IEND", b"")
+
+
+def configure_packages(config):
     start = config.index("[ipa.ipa-armv7]")
     end = config.index("[ipa.ipa-arm64]", start)
-    ipa = config[start:end]
-    parts = re.split(r"(?m)(?=^\[\[ipa\.ipa-armv7\.(?:file|tree)\]\]$)", ipa)
-    ipa = replace_once(parts[0], 'output = "build/ipa/Yozora-armv7.ipa"\nprefix = "Payload/Yozora.app"',
-                       f'output = "build/ipa/{IPA}"\nprefix = "Payload/soundwisp.app"')
-    ipa += '''[[ipa.ipa-armv7.file]]
-from = "LICENSE"
-to = "LICENSE.txt"
-
-[[ipa.ipa-armv7.file]]
-from = "app/Oblako-NOTICE.txt"
-to = "NOTICE.txt"
-
-'''
+    old = config[start:end]
+    resources = {"ca-bundle.crt": "app/ca-bundle.crt",
+                 "LICENSE.txt": "LICENSE", "NOTICE.txt": "app/Oblako-NOTICE.txt"}
     for language in LOCALIZATIONS:
         strings = f"{language}.lproj/Localizable.strings"
-        ipa += f'[[ipa.ipa-armv7.file]]\nfrom = "app/{strings}"\nto = "{strings}"\n\n'
-    for entry in parts[1:]:
-        match = re.search(r'^to = "([^"]+)"', entry, flags=re.MULTILINE)
-        if not match:
-            continue
-        name = match[1]
-        if name == "Yozora":
-            entry = replace_once(entry, 'to = "Yozora"', 'to = "soundwisp"')
-        elif name.startswith("Default"):
-            write(f"app/launch/{name}", (ROOT / "Assets" / "Launch" / name).read_bytes())
-        elif not (name in {"Info.plist", "ca-bundle.crt", "fonts"} or
-                  name.startswith(("NOTICE-", "LICENSE-", "Icon"))):
-            continue
-        ipa += entry
-    config = config[:start] + ipa + "\n" + config[end:]
-    write("meow.toml", config)
+        resources[strings] = f"app/{strings}"
+    for image in sorted((ROOT / "Assets" / "Launch").glob("*.png")):
+        resources[image.name] = f"app/launch/{image.name}"
+    for name in launch_images():
+        resources[name] = f"app/launch/{name}"
+    for original, name in re.findall(r'^from = "([^"]+)"\nto = "([^"]+)"', old, re.MULTILINE):
+        if name.startswith(("NOTICE-", "LICENSE-", "Icon")):
+            resources[name] = original
+
+    # The web view is hidden. UIKit supplies the fonts used for titles, comments and controls.
+    for font in sorted((STAGE / "app" / "fonts").iterdir()):
+        if font.is_file() and not font.name.startswith("NotoSansCJK-"):
+            resources[f"fonts/{font.name}"] = f"app/fonts/{font.name}"
+
+    packages = []
+    for arch in ARCHITECTURES:
+        files = [(f"build/{arch}/soundwisp", "soundwisp", 'mode = "755"\n'),
+                 (f"app/Info-{arch}.plist", "Info.plist", "")]
+        files += [(source, dest, "") for dest, source in resources.items()]
+        part = (f'[ipa.ipa-{arch}]\noutput = "build/ipa/{ipa_name(arch)}"\n'
+                f'prefix = "Payload/soundwisp.app"\nneeds = ["release-{arch}"]\n\n')
+        packages.append(part + "\n".join(
+            f'[[ipa.ipa-{arch}.file]]\nfrom = "{source}"\nto = "{dest}"\n{mode}'
+            for source, dest, mode in files))
+    after = re.search(r"^\[(?!\[)", config[end + 1:], re.MULTILINE)
+    return config[:start] + "\n".join(packages) + "\n" + config[end + 1 + after.start():]
 
 
-def reuse_core(previous):
-    """Reuse an armv7 core produced with the same pinned source and soundwisp patches."""
+def ipa_name(arch):
+    return f"soundwisp-{RELEASE}-{arch}.ipa"
+
+
+def reuse_core(previous, slices):
+    """Reuse cores produced with the same pinned source and soundwisp patches."""
     previous = previous.resolve()
     if previous == STAGE:
         raise ValueError("--built-core must identify a separate, completed build")
@@ -359,15 +448,59 @@ def reuse_core(previous):
                  "core/web-deps.json", "scripts/build_webcore_ios.sh"):
         if (previous / name).read_bytes() != (STAGE / name).read_bytes():
             raise ValueError(f"The compiled core uses a different {name}; rebuild it")
-    deps = "build/core/deps/armv7/web/include"
-    if not (STAGE / deps).exists():
-        (STAGE / deps).parent.mkdir(parents=True, exist_ok=True)
-        (STAGE / deps).symlink_to(previous / deps, target_is_directory=True)
-    (STAGE / "build/armv7").mkdir(parents=True, exist_ok=True)
-    response = (previous / "build/armv7/link.rsp").read_bytes()
-    if not response:
-        raise ValueError("The compiled core has no armv7 link response")
-    write("build/armv7/link.rsp", response)
+    for arch in slices:
+        deps = f"build/core/deps/{arch}/web/include"
+        if not (STAGE / deps).exists():
+            (STAGE / deps).parent.mkdir(parents=True, exist_ok=True)
+            (STAGE / deps).symlink_to(previous / deps, target_is_directory=True)
+        (STAGE / "build" / arch).mkdir(parents=True, exist_ok=True)
+        link = f"build/{arch}/link.rsp"
+        response = (previous / link).read_bytes()
+        if not response:
+            raise ValueError(f"The compiled core has no {arch} link response")
+        write(link, response)
+
+
+def package_universal(armv7, arm64, output):
+    """Combine the two verified thin executables and share one set of resources."""
+    binary = "Payload/soundwisp.app/soundwisp"
+    plist = "Payload/soundwisp.app/Info.plist"
+    with tempfile.TemporaryDirectory(dir=output.parent) as tmp, \
+            zipfile.ZipFile(armv7) as legacy, zipfile.ZipFile(arm64) as modern:
+        directory = Path(tmp)
+        if set(legacy.namelist()) != set(modern.namelist()):
+            raise ValueError("The thin IPAs have different resource lists")
+        metadata = plistlib.loads(legacy.read(plist))
+        modern_metadata = plistlib.loads(modern.read(plist))
+        for info, arch, minimum in zip((metadata, modern_metadata), ARCHITECTURES, ("5.0", "7.0")):
+            if info.pop("UIRequiredDeviceCapabilities") != [arch] or info.pop("MinimumOSVersion") != minimum:
+                raise ValueError(f"Incorrect bundle metadata in {arch} IPA")
+        if metadata != modern_metadata:
+            raise ValueError("The thin IPAs have different bundle metadata")
+        metadata["MinimumOSVersion"] = "5.0"
+        thin = []
+        for arch, ipa in zip(ARCHITECTURES, (legacy, modern)):
+            path = directory / arch
+            path.write_bytes(ipa.read(binary))
+            thin.append(path)
+        fat = directory / "soundwisp"
+        run("lipo", "-create", *thin, "-output", fat)
+        arches = run("lipo", "-archs", fat, capture=True).decode().split()
+        if set(arches) != set(ARCHITECTURES):
+            raise ValueError(f"Unexpected architectures in universal executable: {', '.join(arches)}")
+        with zipfile.ZipFile(directory / output.name, "w", compression=zipfile.ZIP_DEFLATED,
+                             compresslevel=9) as archive:
+            for info in legacy.infolist():
+                if info.filename == binary:
+                    data = fat.read_bytes()
+                elif info.filename == plist:
+                    data = plistlib.dumps(metadata)
+                else:
+                    data = legacy.read(info)
+                    if data != modern.read(info.filename):
+                        raise ValueError(f"Different shared resource in arm64 IPA: {info.filename}")
+                archive.writestr(info, data, compress_type=zipfile.ZIP_DEFLATED, compresslevel=9)
+        shutil.move(directory / output.name, output)
 
 
 def main():
@@ -378,23 +511,31 @@ def main():
     parser.add_argument("--prepare-only", action="store_true", help="Stage the patched tree without compiling")
     parser.add_argument("--work-dir", type=Path, default=STAGE,
                         help="Build tree (use a path without spaces if a dependency requires it)")
+    parser.add_argument("--arch", choices=(*ARCHITECTURES, "universal"), default="universal",
+                        help="Universal builds both thin IPAs and combines them with lipo")
     parser.add_argument("--built-core", type=Path,
-                        help="Reuse a separate armv7 core with identical pinned source and patches")
+                        help="Reuse cores with identical pinned source and patches for each requested slice")
     args = parser.parse_args()
     STAGE = args.work_dir.resolve()
-    prepare(args.source, args.built_core)
+    slices = ARCHITECTURES if args.arch == "universal" else (args.arch,)
+    prepare(args.source, slices, args.built_core)
     print(f"Prepared {STAGE}", flush=True)
     if args.prepare_only:
         return
     missing = [tool for tool in ("meow", "cmake", "ninja", "ldid") if not shutil.which(tool)]
     if missing:
         parser.exit(1, "Missing build tools: " + ", ".join(missing) + "\n")
-    run("meow", "build", "ipa-armv7", cwd=STAGE)
-    ipa = STAGE / "build" / "ipa" / IPA
-    output = ROOT / "build" / ipa.name
-    output.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copy2(ipa, output)
-    print(output)
+    output_dir = ROOT / "build"
+    output_dir.mkdir(parents=True, exist_ok=True)
+    for arch in slices:
+        run("meow", "build", f"ipa-{arch}", cwd=STAGE)
+        name = ipa_name(arch)
+        shutil.copy2(STAGE / "build" / "ipa" / name, output_dir / name)
+        print(output_dir / name)
+    if args.arch == "universal":
+        output = output_dir / ipa_name("universal")
+        package_universal(*(output_dir / ipa_name(arch) for arch in slices), output)
+        print(output)
 
 
 if __name__ == "__main__":
